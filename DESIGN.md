@@ -239,3 +239,108 @@ assets/
 - Sound effects
 - Balancing pass
 - Content expansion
+
+---
+
+## Implementation Progress (Session 1)
+
+### What's Working
+
+**Core Game Loop:**
+- Resource accumulation (biomass, metal, energy, data)
+- Unit production via replication queue (H/D/W keys)
+- Wave-based combat (SPACE to launch wave)
+- Core health and game over condition (R to restart)
+- HUD showing resources, unit counts, wave status
+
+**Player Swarm Units (Boid Behavior):**
+
+Units flock together using boid algorithm (cohesion, separation, alignment).
+Each unit type has role-based movement combined with flocking.
+
+| Unit | Color | Health | Damage | Speed | Behavior |
+|------|-------|--------|--------|-------|----------|
+| Harvester | Green | 20 | 2 | 25 | Orbits base, generates resources passively |
+| Drone | Blue | 30 | 5 | 70 | Chases nearest enemy during combat |
+| Warrior | Red | 60 | 12 | 50 | Intercepts enemies closest to core |
+
+Boid parameters (current tuning):
+- Cohesion: 0.1 (low - units spread out)
+- Separation: 1.5 (high - avoid crowding)
+- Alignment: 0.2 (medium - move in same direction)
+- Boid radius: 80 units
+- Separation radius: 25 units
+
+**Enemy Types:**
+
+Enemies move in formation toward core, don't overlap (separation/hitboxes).
+
+| Type | Color | Health | Damage | Speed | Size | Special |
+|------|-------|--------|--------|-------|------|---------|
+| Basic | Orange | 20 * scale | 3 * scale | 40 | 12 | Direct approach |
+| Scout | Yellow | 10 * scale | 2 * scale | 80 | 8 | Dodges player units while rushing core |
+| Tank | Dark Red | 80 * scale | 12 * scale | 15 | 22 | Shoots projectiles at player units |
+| Swarm | Pink | 8 * scale | 1.5 * scale | 55 | 6 | Spawns in groups of 4-8 |
+
+Wave scaling: `scale = 1.0 + wave_number * 0.15`
+
+Enemy progression by wave:
+- Waves 1-2: Basic only
+- Waves 3-4: Basic + Scout
+- Waves 5-6: Basic + Scout + Swarm
+- Waves 7+: All types including Tank
+
+**Tank Projectiles:**
+- Red color, 6x6 size
+- Damage: Tank's damage stat
+- Speed: 150 units/sec
+- Fire rate: Every 2.5 seconds
+- Targets nearest player unit
+
+**Combat:**
+- Contact damage between units
+- Player units deal 10% of damage per tick on contact
+- Enemies deal 5% of damage per tick on contact
+- Killing enemies rewards biomass + metal
+- Enemies reaching core deal 2x their damage to it
+
+### Known Issues / TODO
+
+1. **Player unit jitter** - Units wiggle constantly due to separation forces recalculating every frame. Fix: Add velocity smoothing/damping.
+
+2. **No health bars** - Hard to see unit health status. Need visual feedback.
+
+3. **Wave balancing** - Needs tuning for difficulty curve.
+
+4. **Skill tree** - Defined in design but not implemented in UI yet.
+
+5. **Dioxus disabled** - GTK dependencies on NixOS caused issues. Using Bevy-only UI for now.
+
+### Technical Notes
+
+**NixOS Setup:**
+Using `flake.nix` for development environment. Run with:
+```bash
+nix develop -c cargo run
+```
+
+**Bevy 0.17 Changes:**
+- Events use `Message` trait instead of `Event`
+- WindowResolution takes u32 not f32
+- `commands.get_entity()` returns Result not Option
+
+**File Structure:**
+- `src/systems/wave.rs` - Main game logic (combat, spawning, behaviors)
+- `src/systems/replication.rs` - Unit production queue
+- `src/systems/resource_tick.rs` - Passive resource generation
+- `src/ui/hud.rs` - HUD display and keyboard input
+- `src/game/state.rs` - GameState enum
+
+### Ideas for Next Session
+
+- Smooth out unit movement (velocity lerping)
+- Health bars above units
+- Different visual shapes per unit type (not just squares)
+- Sound effects for combat/shooting
+- Wave completion rewards displayed on screen
+- Starting warrior units

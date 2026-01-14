@@ -14,10 +14,21 @@ pub struct SwarmUnit {
     pub damage: f32,
 }
 
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum EnemyType {
+    Basic,  // Standard enemy
+    Scout,  // Fast, weak
+    Tank,   // Slow, tanky
+    Swarm,  // Many, very weak
+}
+
 #[derive(Component)]
 pub struct EnemyUnit {
+    pub enemy_type: EnemyType,
     pub health: f32,
+    pub max_health: f32,
     pub damage: f32,
+    pub speed: f32,
     pub reward_biomass: f64,
     pub reward_metal: f64,
     pub aggro: bool,
@@ -31,6 +42,17 @@ pub struct HiveCore {
     pub health: f32,
     pub max_health: f32,
 }
+
+// Tank projectile
+#[derive(Component)]
+pub struct EnemyProjectile {
+    pub damage: f32,
+    pub lifetime: f32,
+}
+
+// Timer for tank shooting
+#[derive(Component)]
+pub struct ShootTimer(pub f32);
 
 // Resources
 #[derive(Resource, Default)]
@@ -51,9 +73,14 @@ impl Plugin for WavePlugin {
             .add_systems(Update, (
                 sync_built_units,
                 spawn_enemies_circle,
+                enemy_behaviors,
+                enemy_separation,
+                tank_shooting,
+                update_projectiles,
                 move_units,
                 unit_behaviors,
                 handle_combat,
+                projectile_hits,
                 enemies_attack_core,
                 check_wave_complete,
                 check_game_over,
@@ -170,48 +197,124 @@ fn spawn_enemies_circle(
 
     wave.spawn_timer -= time.delta_secs();
     if wave.spawn_timer <= 0.0 {
-        wave.spawn_timer = 0.5;
+        wave.spawn_timer = 0.4;
 
-        // Spawn a small group (2-4 enemies)
         let mut rng = rand::rng();
-        let group_size = rng.random_range(2..=4).min(wave.enemies_to_spawn);
 
-        // Pick a random angle for this group
+        // Pick enemy type based on wave number and randomness
+        let enemy_type = pick_enemy_type(&mut rng, wave.wave_number);
+
+        // Group size varies by enemy type
+        let group_size = match enemy_type {
+            EnemyType::Swarm => rng.random_range(4..=8).min(wave.enemies_to_spawn),
+            EnemyType::Tank => 1.min(wave.enemies_to_spawn),
+            _ => rng.random_range(2..=4).min(wave.enemies_to_spawn),
+        };
+
         let base_angle = rng.random_range(0.0..PI * 2.0);
         let spawn_radius = 350.0;
 
         for i in 0..group_size {
-            let angle = base_angle + (i as f32 * 0.2); // Slight spread
+            let angle = base_angle + (i as f32 * 0.15);
             let x = angle.cos() * spawn_radius;
             let y = angle.sin() * spawn_radius;
-            let health = 20.0 + wave.wave_number as f32 * 5.0;
 
-            commands.spawn((
-                Sprite {
-                    color: Color::srgb(1.0, 0.3, 0.1),
-                    custom_size: Some(Vec2::new(12.0, 12.0)),
-                    ..default()
-                },
-                Transform::from_xyz(x, y, 0.0),
-                EnemyUnit {
-                    health,
-                    damage: 3.0 + wave.wave_number as f32,
-                    reward_biomass: 5.0,
-                    reward_metal: 2.0,
-                    aggro: false,
-                },
-                Velocity(Vec2::ZERO), // Start stationary
-            ));
-
+            spawn_enemy(&mut commands, x, y, enemy_type, wave.wave_number);
             wave.enemies_to_spawn -= 1;
             wave.enemies_remaining += 1;
         }
     }
 }
 
+fn pick_enemy_type(rng: &mut impl Rng, wave_number: u32) -> EnemyType {
+    let roll: f32 = rng.random();
+
+    // Later waves get harder enemy types
+    if wave_number < 2 {
+        EnemyType::Basic
+    } else if wave_number < 4 {
+        if roll < 0.7 { EnemyType::Basic }
+        else { EnemyType::Scout }
+    } else if wave_number < 6 {
+        if roll < 0.5 { EnemyType::Basic }
+        else if roll < 0.75 { EnemyType::Scout }
+        else { EnemyType::Swarm }
+    } else {
+        if roll < 0.3 { EnemyType::Basic }
+        else if roll < 0.5 { EnemyType::Scout }
+        else if roll < 0.7 { EnemyType::Swarm }
+        else { EnemyType::Tank }
+    }
+}
+
+fn spawn_enemy(commands: &mut Commands, x: f32, y: f32, enemy_type: EnemyType, wave_number: u32) {
+    let wave_scale = 1.0 + wave_number as f32 * 0.15;
+
+    let (health, damage, speed, size, color, biomass, metal) = match enemy_type {
+        EnemyType::Basic => (
+            20.0 * wave_scale,
+            3.0 * wave_scale,
+            40.0,
+            12.0,
+            Color::srgb(1.0, 0.4, 0.1),  // Orange
+            5.0, 2.0
+        ),
+        EnemyType::Scout => (
+            10.0 * wave_scale,
+            2.0 * wave_scale,
+            80.0,
+            8.0,
+            Color::srgb(1.0, 1.0, 0.2),  // Yellow
+            3.0, 1.0
+        ),
+        EnemyType::Tank => (
+            80.0 * wave_scale,
+            12.0 * wave_scale,  // Higher projectile damage
+            15.0,  // Even slower
+            22.0,
+            Color::srgb(0.6, 0.1, 0.1),  // Dark red
+            15.0, 10.0
+        ),
+        EnemyType::Swarm => (
+            8.0 * wave_scale,
+            1.5 * wave_scale,
+            55.0,
+            6.0,
+            Color::srgb(1.0, 0.5, 0.8),  // Pink
+            2.0, 0.5
+        ),
+    };
+
+    let mut entity = commands.spawn((
+        Sprite {
+            color,
+            custom_size: Some(Vec2::new(size, size)),
+            ..default()
+        },
+        Transform::from_xyz(x, y, 0.0),
+        EnemyUnit {
+            enemy_type,
+            health,
+            max_health: health,
+            damage,
+            speed,
+            reward_biomass: biomass,
+            reward_metal: metal,
+            aggro: false,
+        },
+        Velocity(Vec2::ZERO),
+    ));
+
+    // Add shoot timer for tanks
+    if enemy_type == EnemyType::Tank {
+        entity.insert(ShootTimer(2.0));
+    }
+}
+
 fn move_units(
-    mut swarm_query: Query<(&mut Transform, &Velocity), With<SwarmUnit>>,
-    mut enemy_query: Query<(&mut Transform, &mut Velocity, &EnemyUnit), Without<SwarmUnit>>,
+    mut swarm_query: Query<(&mut Transform, &Velocity), (With<SwarmUnit>, Without<EnemyUnit>, Without<EnemyProjectile>)>,
+    mut enemy_query: Query<(&mut Transform, &Velocity, &EnemyUnit), Without<EnemyProjectile>>,
+    mut proj_query: Query<(&mut Transform, &Velocity), With<EnemyProjectile>>,
     time: Res<Time>,
 ) {
     // Move swarm units
@@ -220,14 +323,202 @@ fn move_units(
         transform.translation.y += velocity.0.y * time.delta_secs();
     }
 
-    // Move enemies (only if aggro'd, move toward center)
-    for (mut transform, mut velocity, enemy) in &mut enemy_query {
-        if enemy.aggro {
-            let dir = -transform.translation.truncate().normalize_or_zero();
-            velocity.0 = dir * 40.0;
-        }
+    // Move enemies (velocity is set by enemy_behaviors)
+    for (mut transform, velocity, _) in &mut enemy_query {
         transform.translation.x += velocity.0.x * time.delta_secs();
         transform.translation.y += velocity.0.y * time.delta_secs();
+    }
+
+    // Move projectiles
+    for (mut transform, velocity) in &mut proj_query {
+        transform.translation.x += velocity.0.x * time.delta_secs();
+        transform.translation.y += velocity.0.y * time.delta_secs();
+    }
+}
+
+// Enemy AI behaviors - simple movement toward core
+fn enemy_behaviors(
+    wave: Res<WaveState>,
+    mut enemy_query: Query<(&Transform, &mut Velocity, &EnemyUnit)>,
+    swarm_query: Query<&Transform, With<SwarmUnit>>,
+) {
+    if !wave.in_combat {
+        return;
+    }
+
+    for (transform, mut velocity, enemy) in &mut enemy_query {
+        let pos = transform.translation.truncate();
+        let dist_to_core = pos.length();
+        let to_core = -pos.normalize_or_zero();
+
+        // Boundary force - push back if too far from center
+        let max_dist = 400.0;
+        let boundary_force = if dist_to_core > max_dist {
+            to_core * (dist_to_core - max_dist) * 0.1
+        } else {
+            Vec2::ZERO
+        };
+
+        match enemy.enemy_type {
+            EnemyType::Basic | EnemyType::Swarm | EnemyType::Tank => {
+                // Simple: head directly to core
+                velocity.0 = to_core * enemy.speed + boundary_force;
+            }
+
+            EnemyType::Scout => {
+                // Fast, avoids player swarm units while heading to core
+                let mut avoidance = Vec2::ZERO;
+                for swarm_tf in &swarm_query {
+                    let diff = pos - swarm_tf.translation.truncate();
+                    let dist = diff.length();
+                    if dist < 60.0 && dist > 0.1 {
+                        avoidance += diff.normalize() * (60.0 - dist) / 60.0;
+                    }
+                }
+
+                let core_pull = to_core * 1.5;
+                let avoidance_clamped = avoidance.clamp_length_max(1.0);
+                let combined = (core_pull + avoidance_clamped).normalize_or_zero();
+                velocity.0 = combined * enemy.speed + boundary_force;
+            }
+        }
+    }
+}
+
+// Prevent enemies from overlapping
+fn enemy_separation(
+    mut query: Query<(Entity, &Transform, &mut Velocity, &EnemyUnit)>,
+) {
+    let positions: Vec<(Entity, Vec2, EnemyType)> = query
+        .iter()
+        .map(|(e, t, _, u)| (e, t.translation.truncate(), u.enemy_type))
+        .collect();
+
+    for (entity, transform, mut velocity, enemy) in &mut query {
+        let pos = transform.translation.truncate();
+        let mut push = Vec2::ZERO;
+
+        let min_dist = match enemy.enemy_type {
+            EnemyType::Tank => 30.0,
+            EnemyType::Swarm => 12.0,  // Already handled by boid separation
+            _ => 20.0,
+        };
+
+        for &(other_entity, other_pos, _) in &positions {
+            if entity == other_entity { continue; }
+            let diff = pos - other_pos;
+            let dist = diff.length();
+
+            if dist < min_dist && dist > 0.1 {
+                push += diff.normalize() * (min_dist - dist) * 0.5;
+            }
+        }
+
+        velocity.0 += push;
+    }
+}
+
+// Tanks shoot projectiles at nearest swarm unit
+fn tank_shooting(
+    mut commands: Commands,
+    time: Res<Time>,
+    wave: Res<WaveState>,
+    mut tanks: Query<(&Transform, &EnemyUnit, &mut ShootTimer)>,
+    swarm_query: Query<&Transform, With<SwarmUnit>>,
+) {
+    if !wave.in_combat {
+        return;
+    }
+
+    for (tank_tf, enemy, mut timer) in &mut tanks {
+        timer.0 -= time.delta_secs();
+
+        if timer.0 <= 0.0 {
+            timer.0 = 2.5; // Reset timer
+
+            // Find nearest swarm unit to shoot at
+            let tank_pos = tank_tf.translation.truncate();
+            if let Some(target_tf) = swarm_query.iter()
+                .min_by(|a, b| {
+                    let da = a.translation.truncate().distance(tank_pos);
+                    let db = b.translation.truncate().distance(tank_pos);
+                    da.partial_cmp(&db).unwrap()
+                })
+            {
+                let target_pos = target_tf.translation.truncate();
+                let dir = (target_pos - tank_pos).normalize_or_zero();
+
+                // Spawn projectile
+                commands.spawn((
+                    Sprite {
+                        color: Color::srgb(1.0, 0.2, 0.0),
+                        custom_size: Some(Vec2::new(6.0, 6.0)),
+                        ..default()
+                    },
+                    Transform::from_xyz(tank_pos.x, tank_pos.y, 0.5),
+                    EnemyProjectile {
+                        damage: enemy.damage,
+                        lifetime: 3.0,
+                    },
+                    Velocity(dir * 150.0),
+                ));
+            }
+        }
+    }
+}
+
+// Update projectile lifetime
+fn update_projectiles(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut query: Query<(Entity, &mut EnemyProjectile)>,
+) {
+    for (entity, mut proj) in &mut query {
+        proj.lifetime -= time.delta_secs();
+        if proj.lifetime <= 0.0 {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+// Projectiles damage swarm units
+fn projectile_hits(
+    mut commands: Commands,
+    mut game_data: ResMut<GameData>,
+    proj_query: Query<(Entity, &Transform, &EnemyProjectile)>,
+    mut swarm_query: Query<(Entity, &Transform, &mut SwarmUnit)>,
+) {
+    use std::collections::HashSet;
+    let mut dead_projs: HashSet<Entity> = HashSet::new();
+    let mut dead_swarm: HashSet<Entity> = HashSet::new();
+
+    for (proj_entity, proj_tf, proj) in &proj_query {
+        if dead_projs.contains(&proj_entity) { continue; }
+
+        for (swarm_entity, swarm_tf, mut swarm) in &mut swarm_query {
+            if dead_swarm.contains(&swarm_entity) { continue; }
+
+            let dist = proj_tf.translation.distance(swarm_tf.translation);
+            if dist < 15.0 {
+                // Hit!
+                swarm.health -= proj.damage;
+                dead_projs.insert(proj_entity);
+
+                if swarm.health <= 0.0 {
+                    game_data.units.counts.entry(swarm.unit_type).and_modify(|c| *c = c.saturating_sub(1));
+                    game_data.stats.total_units_lost += 1;
+                    dead_swarm.insert(swarm_entity);
+                }
+                break;
+            }
+        }
+    }
+
+    for entity in dead_projs {
+        commands.entity(entity).despawn();
+    }
+    for entity in dead_swarm {
+        commands.entity(entity).despawn();
     }
 }
 
@@ -237,8 +528,16 @@ fn handle_combat(
     mut swarm_query: Query<(Entity, &Transform, &mut SwarmUnit), Without<EnemyUnit>>,
     mut enemy_query: Query<(Entity, &Transform, &mut EnemyUnit), Without<SwarmUnit>>,
 ) {
+    use std::collections::HashSet;
+    let mut dead_enemies: HashSet<Entity> = HashSet::new();
+    let mut dead_swarm: HashSet<Entity> = HashSet::new();
+
     for (swarm_entity, swarm_tf, mut swarm) in &mut swarm_query {
+        if dead_swarm.contains(&swarm_entity) { continue; }
+
         for (enemy_entity, enemy_tf, mut enemy) in &mut enemy_query {
+            if dead_enemies.contains(&enemy_entity) { continue; }
+
             let dist = swarm_tf.translation.distance(enemy_tf.translation);
 
             if dist < 40.0 {
@@ -249,43 +548,98 @@ fn handle_combat(
                 enemy.health -= swarm.damage * 0.1;
                 swarm.health -= enemy.damage * 0.05;
 
-                if enemy.health <= 0.0 {
+                if enemy.health <= 0.0 && !dead_enemies.contains(&enemy_entity) {
                     game_data.resources.biomass += enemy.reward_biomass;
                     game_data.resources.metal += enemy.reward_metal;
                     game_data.stats.total_enemies_destroyed += 1;
-                    commands.entity(enemy_entity).despawn();
+                    dead_enemies.insert(enemy_entity);
                 }
 
-                if swarm.health <= 0.0 {
+                if swarm.health <= 0.0 && !dead_swarm.contains(&swarm_entity) {
                     game_data.units.counts.entry(swarm.unit_type).and_modify(|c| *c = c.saturating_sub(1));
                     game_data.stats.total_units_lost += 1;
-                    commands.entity(swarm_entity).despawn();
+                    dead_swarm.insert(swarm_entity);
                 }
                 break;
             }
         }
     }
+
+    // Despawn all dead entities
+    for entity in dead_enemies {
+        commands.entity(entity).despawn();
+    }
+    for entity in dead_swarm {
+        commands.entity(entity).despawn();
+    }
 }
 
-// Different behaviors per unit type
+// Player swarm unit behaviors with boid-like flocking
 fn unit_behaviors(
     wave: Res<WaveState>,
-    mut swarm_query: Query<(&Transform, &mut Velocity, &SwarmUnit)>,
+    mut swarm_query: Query<(Entity, &Transform, &mut Velocity, &SwarmUnit)>,
     enemy_query: Query<(&Transform, &EnemyUnit)>,
 ) {
-    for (transform, mut vel, unit) in &mut swarm_query {
+    // Collect all swarm unit data for boid calculations
+    let units: Vec<(Entity, Vec2, Vec2, UnitType)> = swarm_query
+        .iter()
+        .map(|(e, t, v, u)| (e, t.translation.truncate(), v.0, u.unit_type))
+        .collect();
+
+    for (entity, transform, mut vel, unit) in &mut swarm_query {
         let pos = transform.translation.truncate();
         let dist_from_center = pos.length();
 
-        match unit.unit_type {
-            // Harvesters: Stay near base, never attack
+        // Calculate boid forces with nearby units of same type
+        let mut cohesion = Vec2::ZERO;
+        let mut separation = Vec2::ZERO;
+        let mut alignment = Vec2::ZERO;
+        let mut neighbors = 0;
+
+        let boid_radius = 80.0;
+        let separation_radius = 25.0;
+
+        for &(other_entity, other_pos, other_vel, other_type) in &units {
+            if entity == other_entity { continue; }
+            // Only flock with same unit type
+            if other_type != unit.unit_type { continue; }
+
+            let diff = other_pos - pos;
+            let dist = diff.length();
+
+            if dist < boid_radius && dist > 0.1 {
+                // Cohesion: move toward center of neighbors
+                cohesion += other_pos;
+                // Alignment: match velocity of neighbors
+                alignment += other_vel;
+                neighbors += 1;
+
+                // Separation: avoid crowding
+                if dist < separation_radius {
+                    separation -= diff.normalize() * (separation_radius - dist) / separation_radius;
+                }
+            }
+        }
+
+        let mut boid_force = Vec2::ZERO;
+        if neighbors > 0 {
+            cohesion = (cohesion / neighbors as f32 - pos).normalize_or_zero() * 0.1;  // Less cohesion
+            alignment = (alignment / neighbors as f32).normalize_or_zero() * 0.2;      // Keep alignment
+            boid_force = cohesion + alignment + separation * 1.5;                       // More separation
+        }
+
+        // Role-based goal direction
+        let goal_dir = match unit.unit_type {
+            // Harvesters: Orbit around base
             UnitType::Harvester => {
                 if dist_from_center > 100.0 {
-                    vel.0 = -pos.normalize_or_zero() * 25.0;
-                } else if dist_from_center < 60.0 {
-                    vel.0 = pos.normalize_or_zero() * 15.0;
+                    -pos.normalize_or_zero()
+                } else if dist_from_center < 50.0 {
+                    pos.normalize_or_zero()
                 } else {
-                    vel.0 = vel.0 * 0.9;
+                    // Orbit: perpendicular to center direction
+                    let to_center = -pos.normalize_or_zero();
+                    Vec2::new(-to_center.y, to_center.x) * 0.5
                 }
             }
             // Drones: Chase nearest enemy when in combat
@@ -298,19 +652,19 @@ fn unit_behaviors(
                             da.partial_cmp(&db).unwrap()
                         })
                     {
-                        let dir = (enemy_tf.translation.truncate() - pos).normalize_or_zero();
-                        vel.0 = dir * 70.0;
+                        (enemy_tf.translation.truncate() - pos).normalize_or_zero()
+                    } else {
+                        -pos.normalize_or_zero()
                     }
-                } else if dist_from_center > 120.0 {
-                    vel.0 = -pos.normalize_or_zero() * 30.0;
+                } else if dist_from_center > 100.0 {
+                    -pos.normalize_or_zero()
                 } else {
-                    vel.0 = vel.0 * 0.95;
+                    Vec2::ZERO
                 }
             }
-            // Warriors: Intercept enemies heading toward core
+            // Warriors: Intercept enemies closest to core
             UnitType::Warrior => {
                 if wave.in_combat {
-                    // Find enemy closest to core (most threatening)
                     if let Some((enemy_tf, _)) = enemy_query.iter()
                         .min_by(|a, b| {
                             let da = a.0.translation.length();
@@ -318,19 +672,29 @@ fn unit_behaviors(
                             da.partial_cmp(&db).unwrap()
                         })
                     {
-                        let dir = (enemy_tf.translation.truncate() - pos).normalize_or_zero();
-                        vel.0 = dir * 50.0; // Slower but tankier
+                        (enemy_tf.translation.truncate() - pos).normalize_or_zero()
+                    } else {
+                        -pos.normalize_or_zero()
                     }
                 } else if dist_from_center > 80.0 {
-                    vel.0 = -pos.normalize_or_zero() * 20.0;
+                    -pos.normalize_or_zero()
                 } else {
-                    vel.0 = vel.0 * 0.9;
+                    Vec2::ZERO
                 }
             }
-            _ => {
-                vel.0 = vel.0 * 0.95;
-            }
-        }
+            _ => Vec2::ZERO,
+        };
+
+        // Combine boid forces with role-based movement
+        let speed = match unit.unit_type {
+            UnitType::Harvester => 25.0,
+            UnitType::Drone => 70.0,
+            UnitType::Warrior => 50.0,
+            _ => 40.0,
+        };
+
+        let combined = (goal_dir * 1.0 + boid_force * 0.6).normalize_or_zero();
+        vel.0 = combined * speed;
     }
 }
 
@@ -347,7 +711,10 @@ fn enemies_attack_core(
         if dist < 30.0 {
             // Enemy reached core - damage and despawn
             core.health -= enemy.damage * 2.0;
-            commands.entity(entity).despawn();
+            // Use get_entity to avoid despawning already-dead entities
+            if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                entity_commands.despawn();
+            }
         }
     }
 }
@@ -383,10 +750,10 @@ fn handle_restart(
     mut commands: Commands,
     mut wave: ResMut<WaveState>,
     mut game_data: ResMut<GameData>,
-    all_units: Query<Entity, Or<(With<SwarmUnit>, With<EnemyUnit>, With<HiveCore>)>>,
+    all_units: Query<Entity, Or<(With<SwarmUnit>, With<EnemyUnit>, With<HiveCore>, With<EnemyProjectile>)>>,
 ) {
     if *state.get() == crate::game::GameState::GameOver && keyboard.just_pressed(KeyCode::KeyR) {
-        // Despawn all game entities
+        // Despawn all game entities (including projectiles)
         for entity in &all_units {
             commands.entity(entity).despawn();
         }
