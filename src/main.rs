@@ -18,5 +18,7 @@ fn main() {
             ..default()
         }))
         .add_plugins(game::GamePlugin)
+        .add_plugins(ui::HudPlugin)
+        .add_plugins(systems::WavePlugin)
         .run();
 }

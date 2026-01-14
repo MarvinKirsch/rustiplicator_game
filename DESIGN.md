@@ -203,13 +203,22 @@ assets/
 5. Win/lose conditions
 
 
-## Thoughts after MVP 
-- I feel units should not be abled to be controlled they should have a simple brain / commandset that they follow 
-  but the player should be able to influence this, maybe after a skilltree upgrade or something 
-- It should feel like you are observing your swarm by your design does its own thing. 
-- Game cycle should be design swarm fight wave after wave / die eventually and restart slightly stronger. Continue. 
+## Thoughts after MVP
+- I feel units should not be abled to be controlled they should have a simple brain / commandset that they follow
+  but the player should be able to influence this, maybe after a skilltree upgrade or something
+- It should feel like you are observing your swarm by your design does its own thing.
+- Game cycle should be design swarm fight wave after wave / die eventually and restart slightly stronger. Continue.
 - I want a slow start and a massive endgame. From a few units to a massive amount(does still depend on the visual style of the game)
-- Visual style should be Pixelstyle Art, but with a decent resolution 
+- Visual style should be Pixelstyle Art, but with a decent resolution
+
+## Combat/Wave Design Notes
+- We are the aggressor (replicator swarm) - enemies are defenders
+- Enemies should spawn around the edges in a circle, base in center
+- Enemies should NOT attack until provoked (aggro system):
+  - Only attack after we kill one of them, OR
+  - Only attack when we get within sight range
+- This makes us feel like the invading force
+- Wave = group of defenders we encounter as we expand 
 
 
 ## Phase 2

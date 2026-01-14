@@ -33,7 +33,7 @@ pub fn replication(
     let delta = time.delta_secs();
 
     // Base replication time (seconds per unit)
-    let base_time = 2.0;
+    let base_time = 0.5;
 
     queue.current_progress += delta;
 

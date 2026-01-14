@@ -4,6 +4,7 @@ use bevy::prelude::*;
 pub enum GameState {
     #[default]
     Playing,
+    GameOver,
     Paused,
     Menu,
     SkillTree,

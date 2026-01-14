@@ -13,9 +13,9 @@ pub fn resource_tick(mut game_data: ResMut<GameData>, time: Res<Time>) {
     // Calculate resource generation based on units
     let harvester_count = game_data.units.get(UnitType::Harvester) as f64;
 
-    // Base rates per harvester per second
-    let biomass_rate = 1.0;
-    let metal_rate = 0.5;
+    // Base rates per harvester per second (slowed down)
+    let biomass_rate = 0.3;
+    let metal_rate = 0.15;
 
     // Generate resources
     let biomass_gain = harvester_count * biomass_rate * delta;
