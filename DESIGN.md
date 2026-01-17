@@ -351,11 +351,46 @@ Enemy progression by wave:
 - [x] Added health bars to enemy units (red, scales with HP)
 - [x] Added core health bar (large, centered)
 - [x] Cleaned up compiler warnings (0 warnings now)
+- [x] Skill tree UI implementation ([T] to open, click/Enter to unlock)
+- [x] Swarm groups - units now form 4 separate clusters instead of one big bunch
+
+**Swarm Groups System:**
+- Units are assigned to 1 of 4 swarm groups when spawned (round-robin)
+- Each group spawns at a different angle offset (0, 90, 180, 270 degrees)
+- Boid flocking only occurs within the same group
+- Inter-group separation pushes groups apart
+- Result: Multiple distinct clusters of units instead of one blob
+
+**Skill Tree:**
+- Press [T] to open skill tree overlay
+- 3 branches implemented: Efficiency, Replication, Swarm
+- Click a skill to select, click again or press Enter to unlock
+- Number keys [1-5] for quick unlock
+- Uses Data resource as currency (earned from wave completion)
+- ESC or T to close
+
+**Resource Cost Rework:**
+- Tier 1 units (Harvester, Drone) now cost Metal + Energy only
+- Tier 2 units (Warrior, Converter) cost Metal + Energy + Biomass (or just M+E for Converter)
+- Biomass is now a mid-game resource, not starter resource
+
+| Unit | Metal | Energy | Biomass | Key |
+|------|-------|--------|---------|-----|
+| Harvester | 10 | 5 | 0 | [H] |
+| Drone | 15 | 10 | 0 | [D] |
+| Warrior | 20 | 10 | 15 | [W] |
+| Converter | 25 | 15 | 0 | [C] |
+
+**Converter Unit:**
+- New Tier 2 unit that converts Metal to Biomass
+- Stays close to core (orbits at 30-50 range)
+- Converts 0.5 metal/sec per converter to 1.0 biomass/sec (2:1 ratio)
+- Only converts when metal > 20 (doesn't drain everything)
+- Color: Orange-gold
 
 **In Progress:**
-- [ ] Skill tree UI implementation
-- [ ] Resource system rework (drops + harvester collection)
-- [ ] Biomass converter unit
+- [ ] Resource drops from enemies (physical items to collect)
+- [ ] Harvester gathering behavior
 - [ ] More specialized units
 
 ### Known Issues / TODO
@@ -366,11 +401,13 @@ Enemy progression by wave:
 
 3. **Wave balancing** - Needs tuning for difficulty curve
 
-4. **Skill tree** - Data structures exist, UI needs implementation
+4. ~~**Skill tree**~~ - IMPLEMENTED with Bevy UI
 
 5. **Dioxus disabled** - GTK dependencies on NixOS caused issues. Using Bevy-only UI for now
 
-6. **Resource rework** - Need to implement drop system and harvester gathering
+6. **Resource drops** - Need to implement drop system and harvester gathering (Phase 2)
+
+7. **Apply skill modifiers** - Skill tree unlocks don't affect gameplay yet
 
 ### Technical Notes
 

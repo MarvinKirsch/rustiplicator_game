@@ -13,7 +13,14 @@ pub struct SwarmUnit {
     pub health: f32,
     pub max_health: f32,
     pub damage: f32,
+    pub swarm_group: u8,  // 0-3, units only flock with same group
 }
+
+// Resource for tracking swarm group assignment
+#[derive(Resource, Default)]
+pub struct SwarmGroupCounter(pub u8);
+
+const NUM_SWARM_GROUPS: u8 = 4;
 
 // Health bar marker
 #[derive(Component)]
@@ -74,6 +81,7 @@ pub struct WavePlugin;
 impl Plugin for WavePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WaveState>()
+            .init_resource::<SwarmGroupCounter>()
             .add_systems(Startup, (spawn_core, spawn_initial_units))
             .add_systems(Update, (
                 sync_built_units,
@@ -133,30 +141,38 @@ fn spawn_core(mut commands: Commands) {
     });
 }
 
-fn spawn_initial_units(mut commands: Commands, game_data: Res<GameData>) {
+fn spawn_initial_units(mut commands: Commands, game_data: Res<GameData>, mut group_counter: ResMut<SwarmGroupCounter>) {
     let mut rng = rand::rng();
 
     for _ in 0..game_data.units.get(UnitType::Harvester) {
-        spawn_swarm_unit(&mut commands, &mut rng, UnitType::Harvester);
+        let group = group_counter.0 % NUM_SWARM_GROUPS;
+        group_counter.0 = group_counter.0.wrapping_add(1);
+        spawn_swarm_unit(&mut commands, &mut rng, UnitType::Harvester, group);
     }
     for _ in 0..game_data.units.get(UnitType::Drone) {
-        spawn_swarm_unit(&mut commands, &mut rng, UnitType::Drone);
+        let group = group_counter.0 % NUM_SWARM_GROUPS;
+        group_counter.0 = group_counter.0.wrapping_add(1);
+        spawn_swarm_unit(&mut commands, &mut rng, UnitType::Drone, group);
     }
     for _ in 0..game_data.units.get(UnitType::Warrior) {
-        spawn_swarm_unit(&mut commands, &mut rng, UnitType::Warrior);
+        let group = group_counter.0 % NUM_SWARM_GROUPS;
+        group_counter.0 = group_counter.0.wrapping_add(1);
+        spawn_swarm_unit(&mut commands, &mut rng, UnitType::Warrior, group);
     }
 }
 
-fn spawn_swarm_unit(commands: &mut Commands, rng: &mut impl Rng, unit_type: UnitType) {
+fn spawn_swarm_unit(commands: &mut Commands, rng: &mut impl Rng, unit_type: UnitType, swarm_group: u8) {
     let (health, damage, color) = match unit_type {
-        UnitType::Harvester => (20.0, 2.0, Color::srgb(0.2, 0.8, 0.2)),
-        UnitType::Drone => (30.0, 5.0, Color::srgb(0.4, 0.4, 1.0)),
-        UnitType::Warrior => (60.0, 12.0, Color::srgb(0.8, 0.2, 0.2)),
+        UnitType::Harvester => (20.0, 2.0, Color::srgb(0.2, 0.8, 0.2)),  // Green
+        UnitType::Drone => (30.0, 5.0, Color::srgb(0.4, 0.4, 1.0)),       // Blue
+        UnitType::Warrior => (60.0, 12.0, Color::srgb(0.8, 0.2, 0.2)),    // Red
+        UnitType::Converter => (25.0, 0.0, Color::srgb(0.9, 0.6, 0.1)),   // Orange-gold
         _ => (25.0, 3.0, Color::srgb(0.6, 0.6, 0.6)),
     };
 
-    // Spawn near center
-    let angle = rng.random_range(0.0..PI * 2.0);
+    // Spawn near center, with group-based offset
+    let group_offset = swarm_group as f32 * PI / 2.0;  // Each group starts at different angle
+    let angle = rng.random_range(0.0..PI * 0.4) + group_offset;
     let dist = rng.random_range(50.0..120.0);
     let x = angle.cos() * dist;
     let y = angle.sin() * dist;
@@ -168,7 +184,7 @@ fn spawn_swarm_unit(commands: &mut Commands, rng: &mut impl Rng, unit_type: Unit
             ..default()
         },
         Transform::from_xyz(x, y, 0.0),
-        SwarmUnit { unit_type, health, max_health: health, damage },
+        SwarmUnit { unit_type, health, max_health: health, damage, swarm_group },
         Velocity(Vec2::ZERO),
     )).with_children(|parent| {
         // Health bar background (dark)
@@ -199,6 +215,7 @@ fn sync_built_units(
     _queue: Res<ReplicationQueue>,
     game_data: Res<GameData>,
     existing_units: Query<&SwarmUnit>,
+    mut group_counter: ResMut<SwarmGroupCounter>,
 ) {
     // Only run if game_data changed
     if !game_data.is_changed() {
@@ -209,11 +226,13 @@ fn sync_built_units(
     let mut harv = 0u32;
     let mut drone = 0u32;
     let mut warr = 0u32;
+    let mut conv = 0u32;
     for unit in &existing_units {
         match unit.unit_type {
             UnitType::Harvester => harv += 1,
             UnitType::Drone => drone += 1,
             UnitType::Warrior => warr += 1,
+            UnitType::Converter => conv += 1,
             _ => {}
         }
     }
@@ -224,15 +243,27 @@ fn sync_built_units(
     let need_harv = game_data.units.get(UnitType::Harvester).saturating_sub(harv);
     let need_drone = game_data.units.get(UnitType::Drone).saturating_sub(drone);
     let need_warr = game_data.units.get(UnitType::Warrior).saturating_sub(warr);
+    let need_conv = game_data.units.get(UnitType::Converter).saturating_sub(conv);
 
     for _ in 0..need_harv {
-        spawn_swarm_unit(&mut commands, &mut rng, UnitType::Harvester);
+        let group = group_counter.0 % NUM_SWARM_GROUPS;
+        group_counter.0 = group_counter.0.wrapping_add(1);
+        spawn_swarm_unit(&mut commands, &mut rng, UnitType::Harvester, group);
     }
     for _ in 0..need_drone {
-        spawn_swarm_unit(&mut commands, &mut rng, UnitType::Drone);
+        let group = group_counter.0 % NUM_SWARM_GROUPS;
+        group_counter.0 = group_counter.0.wrapping_add(1);
+        spawn_swarm_unit(&mut commands, &mut rng, UnitType::Drone, group);
     }
     for _ in 0..need_warr {
-        spawn_swarm_unit(&mut commands, &mut rng, UnitType::Warrior);
+        let group = group_counter.0 % NUM_SWARM_GROUPS;
+        group_counter.0 = group_counter.0.wrapping_add(1);
+        spawn_swarm_unit(&mut commands, &mut rng, UnitType::Warrior, group);
+    }
+    for _ in 0..need_conv {
+        let group = group_counter.0 % NUM_SWARM_GROUPS;
+        group_counter.0 = group_counter.0.wrapping_add(1);
+        spawn_swarm_unit(&mut commands, &mut rng, UnitType::Converter, group);
     }
 }
 
@@ -655,16 +686,16 @@ fn unit_behaviors(
     enemy_query: Query<(&Transform, &EnemyUnit)>,
 ) {
     // Collect all swarm unit data for boid calculations
-    let units: Vec<(Entity, Vec2, Vec2, UnitType)> = swarm_query
+    let units: Vec<(Entity, Vec2, Vec2, UnitType, u8)> = swarm_query
         .iter()
-        .map(|(e, t, v, u)| (e, t.translation.truncate(), v.0, u.unit_type))
+        .map(|(e, t, v, u)| (e, t.translation.truncate(), v.0, u.unit_type, u.swarm_group))
         .collect();
 
     for (entity, transform, mut vel, unit) in &mut swarm_query {
         let pos = transform.translation.truncate();
         let dist_from_center = pos.length();
 
-        // Calculate boid forces with nearby units of same type
+        // Calculate boid forces with nearby units of same type AND same group
         let mut cohesion = Vec2::ZERO;
         let mut separation = Vec2::ZERO;
         let mut alignment = Vec2::ZERO;
@@ -673,10 +704,11 @@ fn unit_behaviors(
         let boid_radius = 80.0;
         let separation_radius = 25.0;
 
-        for &(other_entity, other_pos, other_vel, other_type) in &units {
+        for &(other_entity, other_pos, other_vel, other_type, other_group) in &units {
             if entity == other_entity { continue; }
-            // Only flock with same unit type
+            // Only flock with same unit type AND same swarm group
             if other_type != unit.unit_type { continue; }
+            if other_group != unit.swarm_group { continue; }
 
             let diff = other_pos - pos;
             let dist = diff.length();
@@ -695,15 +727,44 @@ fn unit_behaviors(
             }
         }
 
-        let mut boid_force = Vec2::ZERO;
-        if neighbors > 0 {
-            cohesion = (cohesion / neighbors as f32 - pos).normalize_or_zero() * 0.1;  // Less cohesion
-            alignment = (alignment / neighbors as f32).normalize_or_zero() * 0.2;      // Keep alignment
-            boid_force = cohesion + alignment + separation * 1.5;                       // More separation
+        // Also separate from units of OTHER groups (but don't flock with them)
+        for &(other_entity, other_pos, _, other_type, other_group) in &units {
+            if entity == other_entity { continue; }
+            if other_type != unit.unit_type { continue; }
+            if other_group == unit.swarm_group { continue; }  // Already handled above
+
+            let diff = pos - other_pos;
+            let dist = diff.length();
+
+            // Inter-group separation: push away from other groups
+            if dist < 60.0 && dist > 0.1 {
+                separation += diff.normalize() * (60.0 - dist) / 60.0 * 0.3;
+            }
         }
+
+        let boid_force = if neighbors > 0 {
+            cohesion = (cohesion / neighbors as f32 - pos).normalize_or_zero() * 0.15;  // Slightly more cohesion within group
+            alignment = (alignment / neighbors as f32).normalize_or_zero() * 0.2;       // Keep alignment
+            cohesion + alignment + separation * 1.5                                      // Keep separation
+        } else {
+            // Even with no neighbors in group, apply inter-group separation
+            separation
+        };
 
         // Role-based goal direction
         let goal_dir = match unit.unit_type {
+            // Converters: Stay very close to core
+            UnitType::Converter => {
+                if dist_from_center > 50.0 {
+                    -pos.normalize_or_zero()  // Move toward core
+                } else if dist_from_center < 30.0 {
+                    pos.normalize_or_zero()   // Move away if too close
+                } else {
+                    // Slow orbit near core
+                    let to_center = -pos.normalize_or_zero();
+                    Vec2::new(-to_center.y, to_center.x) * 0.2
+                }
+            }
             // Harvesters: Orbit around base
             UnitType::Harvester => {
                 if dist_from_center > 100.0 {
@@ -764,6 +825,7 @@ fn unit_behaviors(
             UnitType::Harvester => 25.0,
             UnitType::Drone => 70.0,
             UnitType::Warrior => 50.0,
+            UnitType::Converter => 15.0,  // Very slow
             _ => 40.0,
         };
 

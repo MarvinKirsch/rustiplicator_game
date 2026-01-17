@@ -66,7 +66,7 @@ fn setup_hud(mut commands: Commands) {
 
             // Controls
             parent.spawn((
-                Text::new("[H] +Harvester  [D] +Drone  [W] +Warrior  [SPACE] Launch Wave  [T] Skill Tree"),
+                Text::new("[H]Harv [D]Drone [W]War [C]Conv  [SPACE]Wave [T]Skills"),
                 TextFont { font_size: 14.0, ..default() },
                 TextColor(Color::srgb(0.5, 0.5, 0.5)),
                 InfoText,
@@ -93,10 +93,11 @@ fn update_unit_text(
         let u = &game_data.units;
         let queue_size: u32 = queue.queue.iter().map(|o| o.count).sum();
         **text = format!(
-            "Swarm: {} Harvesters  {} Drones  {} Warriors  | Building: {}",
+            "{}H {}D {}W {}C | Building: {}",
             u.get(UnitType::Harvester),
             u.get(UnitType::Drone),
             u.get(UnitType::Warrior),
+            u.get(UnitType::Converter),
             queue_size
         );
     }
@@ -128,18 +129,47 @@ fn handle_input(
 ) {
     use crate::systems::ReplicationOrder;
 
-    if keyboard.just_pressed(KeyCode::KeyH) && game_data.resources.biomass >= 10.0 {
-        game_data.resources.biomass -= 10.0;
+    // Tier 1 units: Metal + Energy only
+    // Harvester: 10 metal, 5 energy
+    if keyboard.just_pressed(KeyCode::KeyH)
+        && game_data.resources.metal >= 10.0
+        && game_data.resources.energy >= 5.0
+    {
+        game_data.resources.metal -= 10.0;
+        game_data.resources.energy -= 5.0;
         queue.queue.push(ReplicationOrder { unit_type: UnitType::Harvester, count: 1 });
     }
-    if keyboard.just_pressed(KeyCode::KeyD) && game_data.resources.biomass >= 15.0 && game_data.resources.metal >= 5.0 {
-        game_data.resources.biomass -= 15.0;
-        game_data.resources.metal -= 5.0;
+
+    // Drone: 15 metal, 10 energy
+    if keyboard.just_pressed(KeyCode::KeyD)
+        && game_data.resources.metal >= 15.0
+        && game_data.resources.energy >= 10.0
+    {
+        game_data.resources.metal -= 15.0;
+        game_data.resources.energy -= 10.0;
         queue.queue.push(ReplicationOrder { unit_type: UnitType::Drone, count: 1 });
     }
-    if keyboard.just_pressed(KeyCode::KeyW) && game_data.resources.biomass >= 25.0 && game_data.resources.metal >= 15.0 {
-        game_data.resources.biomass -= 25.0;
-        game_data.resources.metal -= 15.0;
+
+    // Tier 2 units: Metal + Energy + Biomass
+    // Warrior: 20 metal, 10 energy, 15 biomass
+    if keyboard.just_pressed(KeyCode::KeyW)
+        && game_data.resources.metal >= 20.0
+        && game_data.resources.energy >= 10.0
+        && game_data.resources.biomass >= 15.0
+    {
+        game_data.resources.metal -= 20.0;
+        game_data.resources.energy -= 10.0;
+        game_data.resources.biomass -= 15.0;
         queue.queue.push(ReplicationOrder { unit_type: UnitType::Warrior, count: 1 });
+    }
+
+    // Converter: 25 metal, 15 energy (converts metal to biomass)
+    if keyboard.just_pressed(KeyCode::KeyC)
+        && game_data.resources.metal >= 25.0
+        && game_data.resources.energy >= 15.0
+    {
+        game_data.resources.metal -= 25.0;
+        game_data.resources.energy -= 15.0;
+        queue.queue.push(ReplicationOrder { unit_type: UnitType::Converter, count: 1 });
     }
 }

@@ -18,6 +18,7 @@ pub enum UnitType {
     Warrior,
     Infiltrator,
     Builder,
+    Converter,  // Converts metal to biomass
     // Tier 3
     Assimilator,
     SwarmLord,
@@ -71,6 +72,13 @@ impl UnitType {
                 speed: 1.0,
                 harvest_rate: 0.0,
                 replication_cost: 25.0,
+            },
+            UnitType::Converter => UnitStats {
+                health: 25.0,
+                damage: 0.0,
+                speed: 0.5,  // Slow, stays near core
+                harvest_rate: 0.0,
+                replication_cost: 30.0,
             },
             UnitType::Assimilator => UnitStats {
                 health: 30.0,
