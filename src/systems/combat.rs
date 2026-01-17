@@ -1,3 +1,5 @@
+#![allow(dead_code)]  // Placeholder combat system for future use
+
 use bevy::prelude::*;
 
 use crate::components::{Damage, Enemy, Health, InCombat, Replicator, Target};

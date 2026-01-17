@@ -1,3 +1,5 @@
+#![allow(dead_code)]  // Placeholder events for future use
+
 use bevy::prelude::*;
 
 use crate::components::UnitType;

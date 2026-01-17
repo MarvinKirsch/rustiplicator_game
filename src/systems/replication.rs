@@ -1,3 +1,5 @@
+#![allow(dead_code)]  // Placeholder code for future use
+
 use bevy::prelude::*;
 
 use crate::components::UnitType;
@@ -18,7 +20,7 @@ pub struct ReplicationOrder {
 /// System that handles unit replication over time
 pub fn replication(
     mut game_data: ResMut<GameData>,
-    mut queue: Option<ResMut<ReplicationQueue>>,
+    queue: Option<ResMut<ReplicationQueue>>,
     time: Res<Time>,
 ) {
     // If no queue resource, skip (will be added when needed)

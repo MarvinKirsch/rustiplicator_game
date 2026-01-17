@@ -20,33 +20,64 @@ Bevy handles game simulation and rendering. Dioxus runs as a separate desktop wi
 ## Core Systems
 
 ### 1. Resource System
+
+#### Resource Types
 | Resource | Source | Use |
 |----------|--------|-----|
-| Biomass | Organic targets | Basic replication |
-| Metal | Structures, ships | Unit construction |
-| Energy | Stars, reactors | Powers all operations |
-| Rare Elements | Advanced tech | Upgrades, special units |
+| Biomass | Biomass enemies, harvested from tanks | Advanced units, upgrades |
+| Metal | Metal enemies, structures | Basic unit construction |
+| Energy | Passive generation, energy enemies | Powers all operations |
+| Rare Elements | Advanced tech enemies | Upgrades, special units |
 | Data | Assimilated tech | Skill tree unlocks |
+
+#### Resource Rework (Phase 2)
+
+**Core Changes:**
+- Low-tier units (Harvester, Scout, Drone) cost only Metal + Energy
+- Biomass is a mid/late-game resource for advanced units
+- Resources DROP as physical items when enemies die
+- Harvester units GATHER dropped resources and bring them to core
+
+**Resource Drop System:**
+- Enemies drop resources on death as collectible items
+- Resource drops have physics and can be picked up
+- Harvesters actively seek and collect resource drops
+- Resources expire after ~30 seconds if not collected
+- Drop amounts scale with enemy tier
+
+**Harvester Behavior:**
+- Primary job: collect resource drops
+- Orbits base when no resources available
+- Pathfinds to nearest resource drop
+- Returns to core to deposit
+- Can carry limited amount before needing to return
+
+**Biomass Sources:**
+- Biomass-type enemies (new): Organic creatures that drop biomass
+- Tank enemies: Drop metal AND biomass (they absorbed organic matter)
+- Biomass converter unit: Converts excess metal to biomass over time
 
 ### 2. Unit Types (Replicator Variants)
 
-**Tier 1 - Basic**
-- `Harvester` - Gathers resources, slow, defenseless
-- `Scout` - Fast, reveals map, minimal combat
-- `Drone` - Basic combat unit
+**Tier 1 - Basic** (Cost: Metal + Energy only)
+- `Harvester` - Collects resource drops, returns to core to deposit
+- `Scout` - Fast reconnaissance, minimal combat, reveals enemy waves early
+- `Drone` - Basic combat unit, swarms enemies
 
-**Tier 2 - Specialized**
-- `Warrior` - Heavy combat, absorbs damage
-- `Infiltrator` - Stealth, sabotage, converts units
-- `Builder` - Creates structures, repairs
+**Tier 2 - Specialized** (Cost: Metal + Energy + some Biomass)
+- `Warrior` - Heavy combat, high HP, absorbs damage
+- `Converter` - **NEW** Converts excess metal to biomass over time (stationary near core)
+- `Infiltrator` - Stealth, sabotage, can disable enemy abilities
+- `Guardian` - **NEW** Defensive unit, protects harvesters and core
 
-**Tier 3 - Advanced**
-- `Assimilator` - Captures enemy tech/units
-- `Swarm Lord` - Buffs nearby units
-- `Siege Form` - Anti-structure specialist
+**Tier 3 - Advanced** (Cost: Metal + Energy + Biomass + Rare Elements)
+- `Assimilator` - Captures enemy tech/units, gains their abilities temporarily
+- `Swarm Lord` - Buffs nearby units (+damage, +speed in radius)
+- `Siege Form` - Anti-structure specialist, massive damage but slow
+- `Reaper` - **NEW** Executes low-health enemies, bonus resource drops
 
 **Core Units**
-- `Replication Node` - Produces units, must protect
+- `Replication Node` - Produces units, must protect (future expansion)
 - `Hive Core` - Main base, game over if destroyed
 
 ### 3. Combat/Wave System
@@ -111,22 +142,29 @@ Idle-style attack waves:
 
 ### 5. Enemy Types
 
-**Organics**
-- Humans, aliens with conventional weapons
-- Weak individually, numerous
+**Biomass Enemies** (Drop Biomass)
+- `Organic Blob` - Slow, high HP, drops lots of biomass
+- `Swarm Hive` - Spawns small creatures, each drops small biomass
+- `Bio-Tank` - Organic tank variant, drops biomass + metal
 
-**Mechanical**
-- AI defenses, drones
-- Resistant to hacking
+**Metal Enemies** (Drop Metal)
+- `Basic Defender` - Standard enemy, drops metal
+- `Scout Drone` - Fast, drops small metal
+- `Tank` - Heavy armor, drops metal + biomass (absorbed organics)
+- `Mech Swarm` - Groups of small mechs, each drops metal
 
-**Advanced**
-- Asgard-like races with counter-replicator tech
-- Boss encounters
-- Require specific strategies
+**Energy Enemies** (Drop Energy cells)
+- `Power Node` - Stationary, drops energy when destroyed
+- `Energy Drone` - Mobile energy source
 
-**Environmental**
-- Black holes, radiation
-- Require adaptation skills
+**Advanced Enemies** (Drop Rare Elements + Data)
+- `Asgard Guardian` - Counter-replicator tech, boss-tier
+- `Ancient Sentinel` - Requires specific strategies
+- `Tech Assimilator` - Steals your upgrades temporarily
+
+**Environmental Hazards**
+- Black holes, radiation zones
+- Require adaptation skills to survive
 
 ### 6. Progression Loop
 
@@ -242,9 +280,9 @@ assets/
 
 ---
 
-## Implementation Progress (Session 1)
+## Implementation Progress
 
-### What's Working
+### Session 1 - Core MVP
 
 **Core Game Loop:**
 - Resource accumulation (biomass, metal, energy, data)
@@ -304,17 +342,35 @@ Enemy progression by wave:
 - Killing enemies rewards biomass + metal
 - Enemies reaching core deal 2x their damage to it
 
+### Session 2 - Polish and Phase 2 Prep
+
+**Completed:**
+- [x] Updated Bevy from 0.17 to 0.18
+- [x] Fixed player unit jitter with velocity smoothing (lerp)
+- [x] Added health bars to player units (green, scales with HP)
+- [x] Added health bars to enemy units (red, scales with HP)
+- [x] Added core health bar (large, centered)
+- [x] Cleaned up compiler warnings (0 warnings now)
+
+**In Progress:**
+- [ ] Skill tree UI implementation
+- [ ] Resource system rework (drops + harvester collection)
+- [ ] Biomass converter unit
+- [ ] More specialized units
+
 ### Known Issues / TODO
 
-1. **Player unit jitter** - Units wiggle constantly due to separation forces recalculating every frame. Fix: Add velocity smoothing/damping.
+1. ~~**Player unit jitter**~~ - FIXED with velocity smoothing
 
-2. **No health bars** - Hard to see unit health status. Need visual feedback.
+2. ~~**No health bars**~~ - FIXED, added to all units and core
 
-3. **Wave balancing** - Needs tuning for difficulty curve.
+3. **Wave balancing** - Needs tuning for difficulty curve
 
-4. **Skill tree** - Defined in design but not implemented in UI yet.
+4. **Skill tree** - Data structures exist, UI needs implementation
 
-5. **Dioxus disabled** - GTK dependencies on NixOS caused issues. Using Bevy-only UI for now.
+5. **Dioxus disabled** - GTK dependencies on NixOS caused issues. Using Bevy-only UI for now
+
+6. **Resource rework** - Need to implement drop system and harvester gathering
 
 ### Technical Notes
 
@@ -338,9 +394,13 @@ nix develop -c cargo run
 
 ### Ideas for Next Session
 
-- Smooth out unit movement (velocity lerping)
-- Health bars above units
 - Different visual shapes per unit type (not just squares)
 - Sound effects for combat/shooting
 - Wave completion rewards displayed on screen
 - Starting warrior units
+
+### Settings to Add Later
+
+- **Health bars toggle** - Option to show/hide health bars above units (currently always on)
+- Visual effects intensity
+- Sound volume controls

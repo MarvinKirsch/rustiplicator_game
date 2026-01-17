@@ -11,8 +11,13 @@ use crate::systems::ReplicationQueue;
 pub struct SwarmUnit {
     pub unit_type: UnitType,
     pub health: f32,
+    pub max_health: f32,
     pub damage: f32,
 }
+
+// Health bar marker
+#[derive(Component)]
+pub struct HealthBar;
 
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum EnemyType {
@@ -82,6 +87,7 @@ impl Plugin for WavePlugin {
                 handle_combat,
                 projectile_hits,
                 enemies_attack_core,
+                update_health_bars,
                 check_wave_complete,
                 check_game_over,
                 handle_attack_input,
@@ -89,6 +95,10 @@ impl Plugin for WavePlugin {
             ));
     }
 }
+
+// Core health bar marker
+#[derive(Component)]
+pub struct CoreHealthBar;
 
 fn spawn_core(mut commands: Commands) {
     // Central hive core
@@ -100,7 +110,27 @@ fn spawn_core(mut commands: Commands) {
         },
         Transform::from_xyz(0.0, 0.0, -1.0),
         HiveCore { health: 100.0, max_health: 100.0 },
-    ));
+    )).with_children(|parent| {
+        // Core health bar background
+        parent.spawn((
+            Sprite {
+                color: Color::srgb(0.2, 0.2, 0.2),
+                custom_size: Some(Vec2::new(50.0, 4.0)),
+                ..default()
+            },
+            Transform::from_xyz(0.0, 30.0, 0.1),
+        ));
+        // Core health bar foreground
+        parent.spawn((
+            Sprite {
+                color: Color::srgb(0.8, 0.4, 1.0),
+                custom_size: Some(Vec2::new(50.0, 4.0)),
+                ..default()
+            },
+            Transform::from_xyz(0.0, 30.0, 0.2),
+            CoreHealthBar,
+        ));
+    });
 }
 
 fn spawn_initial_units(mut commands: Commands, game_data: Res<GameData>) {
@@ -138,9 +168,29 @@ fn spawn_swarm_unit(commands: &mut Commands, rng: &mut impl Rng, unit_type: Unit
             ..default()
         },
         Transform::from_xyz(x, y, 0.0),
-        SwarmUnit { unit_type, health, damage },
+        SwarmUnit { unit_type, health, max_health: health, damage },
         Velocity(Vec2::ZERO),
-    ));
+    )).with_children(|parent| {
+        // Health bar background (dark)
+        parent.spawn((
+            Sprite {
+                color: Color::srgb(0.2, 0.2, 0.2),
+                custom_size: Some(Vec2::new(12.0, 2.0)),
+                ..default()
+            },
+            Transform::from_xyz(0.0, 8.0, 0.1),
+        ));
+        // Health bar foreground (green)
+        parent.spawn((
+            Sprite {
+                color: Color::srgb(0.2, 1.0, 0.2),
+                custom_size: Some(Vec2::new(12.0, 2.0)),
+                ..default()
+            },
+            Transform::from_xyz(0.0, 8.0, 0.2),
+            HealthBar,
+        ));
+    });
 }
 
 // Spawn visual units when replication queue completes
@@ -304,6 +354,29 @@ fn spawn_enemy(commands: &mut Commands, x: f32, y: f32, enemy_type: EnemyType, w
         },
         Velocity(Vec2::ZERO),
     ));
+
+    // Add health bar
+    entity.with_children(|parent| {
+        // Health bar background (dark)
+        parent.spawn((
+            Sprite {
+                color: Color::srgb(0.2, 0.2, 0.2),
+                custom_size: Some(Vec2::new(14.0, 2.0)),
+                ..default()
+            },
+            Transform::from_xyz(0.0, size / 2.0 + 4.0, 0.1),
+        ));
+        // Health bar foreground
+        parent.spawn((
+            Sprite {
+                color: Color::srgb(1.0, 0.3, 0.1),
+                custom_size: Some(Vec2::new(14.0, 2.0)),
+                ..default()
+            },
+            Transform::from_xyz(0.0, size / 2.0 + 4.0, 0.2),
+            HealthBar,
+        ));
+    });
 
     // Add shoot timer for tanks
     if enemy_type == EnemyType::Tank {
@@ -576,6 +649,7 @@ fn handle_combat(
 
 // Player swarm unit behaviors with boid-like flocking
 fn unit_behaviors(
+    time: Res<Time>,
     wave: Res<WaveState>,
     mut swarm_query: Query<(Entity, &Transform, &mut Velocity, &SwarmUnit)>,
     enemy_query: Query<(&Transform, &EnemyUnit)>,
@@ -694,7 +768,11 @@ fn unit_behaviors(
         };
 
         let combined = (goal_dir * 1.0 + boid_force * 0.6).normalize_or_zero();
-        vel.0 = combined * speed;
+        let target_vel = combined * speed;
+
+        // Smooth velocity change to reduce jitter
+        let smoothing = 8.0 * time.delta_secs();
+        vel.0 = vel.0.lerp(target_vel, smoothing.min(1.0));
     }
 }
 
@@ -714,6 +792,78 @@ fn enemies_attack_core(
             // Use get_entity to avoid despawning already-dead entities
             if let Ok(mut entity_commands) = commands.get_entity(entity) {
                 entity_commands.despawn();
+            }
+        }
+    }
+}
+
+// Update health bar sizes based on current health
+fn update_health_bars(
+    swarm_query: Query<(&SwarmUnit, &Children)>,
+    enemy_query: Query<(&EnemyUnit, &Children)>,
+    core_query: Query<(&HiveCore, &Children)>,
+    mut bar_query: Query<(&mut Sprite, &mut Transform), With<HealthBar>>,
+    mut core_bar_query: Query<(&mut Sprite, &mut Transform), (With<CoreHealthBar>, Without<HealthBar>)>,
+) {
+    // Update swarm unit health bars
+    for (unit, children) in &swarm_query {
+        let health_pct = (unit.health / unit.max_health).clamp(0.0, 1.0);
+        for child in children.iter() {
+            if let Ok((mut sprite, mut transform)) = bar_query.get_mut(child) {
+                let bar_width = 12.0 * health_pct;
+                sprite.custom_size = Some(Vec2::new(bar_width, 2.0));
+                // Offset to keep bar left-aligned
+                transform.translation.x = (bar_width - 12.0) / 2.0;
+
+                // Color based on health
+                sprite.color = if health_pct > 0.5 {
+                    Color::srgb(0.2, 1.0, 0.2)
+                } else if health_pct > 0.25 {
+                    Color::srgb(1.0, 1.0, 0.2)
+                } else {
+                    Color::srgb(1.0, 0.2, 0.2)
+                };
+            }
+        }
+    }
+
+    // Update enemy health bars
+    for (enemy, children) in &enemy_query {
+        let health_pct = (enemy.health / enemy.max_health).clamp(0.0, 1.0);
+        for child in children.iter() {
+            if let Ok((mut sprite, mut transform)) = bar_query.get_mut(child) {
+                let bar_width = 14.0 * health_pct;
+                sprite.custom_size = Some(Vec2::new(bar_width, 2.0));
+                transform.translation.x = (bar_width - 14.0) / 2.0;
+
+                sprite.color = if health_pct > 0.5 {
+                    Color::srgb(1.0, 0.3, 0.1)
+                } else if health_pct > 0.25 {
+                    Color::srgb(1.0, 1.0, 0.2)
+                } else {
+                    Color::srgb(1.0, 0.2, 0.2)
+                };
+            }
+        }
+    }
+
+    // Update core health bar
+    for (core, children) in &core_query {
+        let health_pct = (core.health / core.max_health).clamp(0.0, 1.0);
+        for child in children.iter() {
+            if let Ok((mut sprite, mut transform)) = core_bar_query.get_mut(child) {
+                let bar_width = 50.0 * health_pct;
+                sprite.custom_size = Some(Vec2::new(bar_width, 4.0));
+                transform.translation.x = (bar_width - 50.0) / 2.0;
+
+                // Purple to red gradient for core
+                sprite.color = if health_pct > 0.5 {
+                    Color::srgb(0.8, 0.4, 1.0)
+                } else if health_pct > 0.25 {
+                    Color::srgb(1.0, 0.5, 0.5)
+                } else {
+                    Color::srgb(1.0, 0.2, 0.2)
+                };
             }
         }
     }

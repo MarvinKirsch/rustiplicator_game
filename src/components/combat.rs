@@ -1,3 +1,5 @@
+#![allow(dead_code)]  // Placeholder code for future use
+
 use bevy::prelude::*;
 
 /// Marks an entity as being in active combat

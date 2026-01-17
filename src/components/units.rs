@@ -1,3 +1,5 @@
+#![allow(dead_code)]  // Placeholder code for future use
+
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 

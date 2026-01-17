@@ -66,7 +66,7 @@ fn setup_hud(mut commands: Commands) {
 
             // Controls
             parent.spawn((
-                Text::new("[H] +Harvester(10b)  [D] +Drone(15b,5m)  [W] +Warrior(25b,15m)  [SPACE] Launch Wave"),
+                Text::new("[H] +Harvester  [D] +Drone  [W] +Warrior  [SPACE] Launch Wave  [T] Skill Tree"),
                 TextFont { font_size: 14.0, ..default() },
                 TextColor(Color::srgb(0.5, 0.5, 0.5)),
                 InfoText,
