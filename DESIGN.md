@@ -286,8 +286,8 @@ assets/
 
 **Core Game Loop:**
 - Resource accumulation (biomass, metal, energy, data)
-- Unit production via replication queue (H/D/W keys)
-- Wave-based combat (SPACE to launch wave)
+- Unit production via replication queue (H/D/W/C/G keys)
+- Wave-based combat (waves auto-start every 3 seconds)
 - Core health and game over condition (R to restart)
 - HUD showing resources, unit counts, wave status
 
@@ -296,11 +296,15 @@ assets/
 Units flock together using boid algorithm (cohesion, separation, alignment).
 Each unit type has role-based movement combined with flocking.
 
-| Unit | Color | Health | Damage | Speed | Behavior |
-|------|-------|--------|--------|-------|----------|
-| Harvester | Green | 20 | 2 | 25 | Orbits base, generates resources passively |
-| Drone | Blue | 30 | 5 | 70 | Chases nearest enemy during combat |
-| Warrior | Red | 60 | 12 | 50 | Intercepts enemies closest to core |
+| Unit | Color | Health | Damage | Speed | Size | Behavior |
+|------|-------|--------|--------|-------|------|----------|
+| Harvester | Green | 20 | 0 | 25 | 10 | Seeks resource drops, collects them (no attack) |
+| Drone | Blue | 30 | 5 | 70 | 10 | Chases enemies, collects nearby resources, self-replicates |
+| Warrior | Red | 60 | 12 | 50 | 10 | Intercepts enemies closest to core (combat focused) |
+| Converter | Orange-gold | 80 | 0 (3 aura) | 15 | 16 | Stays near core, damage aura only, converts biomass->metal |
+| Guardian | Purple | 70 | 8 | 35 | 12 | Patrols between core and harvesters, intercepts threats |
+
+All player units have a dark center dot for easy identification.
 
 Boid parameters (current tuning):
 - Cohesion: 0.1 (low - units spread out)
@@ -309,23 +313,23 @@ Boid parameters (current tuning):
 - Boid radius: 80 units
 - Separation radius: 25 units
 
-**Enemy Types:**
+**Enemy Types (Human-Inspired):**
 
 Enemies move in formation toward core, don't overlap (separation/hitboxes).
 
 | Type | Color | Health | Damage | Speed | Size | Special |
 |------|-------|--------|--------|-------|------|---------|
-| Basic | Orange | 20 * scale | 3 * scale | 40 | 12 | Direct approach |
-| Scout | Yellow | 10 * scale | 2 * scale | 80 | 8 | Dodges player units while rushing core |
-| Tank | Dark Red | 80 * scale | 12 * scale | 15 | 22 | Shoots projectiles at player units |
-| Swarm | Pink | 8 * scale | 1.5 * scale | 55 | 6 | Spawns in groups of 4-8 |
+| Soldier | Orange | 20 * scale | 3 * scale | 40 | 12 | Standard infantry, direct approach |
+| Scout | Yellow | 10 * scale | 2 * scale | 80 | 8 | Fast recon, dodges player units while rushing core |
+| Tank | Dark Red | 80 * scale | 12 * scale | 15 | 22 | Armored vehicle, shoots projectiles at player units |
+| Squad | Pink | 8 * scale | 1.5 * scale | 55 | 6 | Group of soldiers, spawns in groups of 4-8 |
 
 Wave scaling: `scale = 1.0 + wave_number * 0.15`
 
 Enemy progression by wave:
-- Waves 1-2: Basic only
-- Waves 3-4: Basic + Scout
-- Waves 5-6: Basic + Scout + Swarm
+- Waves 1-2: Soldier only
+- Waves 3-4: Soldier + Scout
+- Waves 5-6: Soldier + Scout + Squad
 - Waves 7+: All types including Tank
 
 **Tank Projectiles:**
@@ -378,20 +382,102 @@ Enemy progression by wave:
 |------|-------|--------|---------|-----|
 | Harvester | 10 | 5 | 0 | [H] |
 | Drone | 15 | 10 | 0 | [D] |
-| Warrior | 20 | 10 | 15 | [W] |
+| Warrior | 20 | 15 | 0 | [W] |
 | Converter | 25 | 15 | 0 | [C] |
+| Guardian | 30 | 20 | 0 | [G] |
 
 **Converter Unit:**
-- New Tier 2 unit that converts Metal to Biomass
-- Stays close to core (orbits at 30-50 range)
-- Converts 0.5 metal/sec per converter to 1.0 biomass/sec (2:1 ratio)
-- Only converts when metal > 20 (doesn't drain everything)
+- Tier 2 support unit that converts Biomass to Metal
+- **Tanky**: 80 HP (most durable unit)
+- **Large**: Size 16 (bigger than other units at 10)
+- **Defensive aura**: Deals 3 DPS to enemies within radius 50 (scales with distance)
+- Stays very close to core (orbits at 30-50 range)
+- Converts 8 biomass/sec to 2 metal/sec per converter (4:1 ratio)
+- Only converts when biomass > 20 (doesn't drain everything)
 - Color: Orange-gold
+- Does not attack directly, relies on damage aura
+
+**Resource Drop System (Implemented):**
+- [x] Enemies drop physical resource items on death (Metal + Biomass)
+- [x] Drops appear as colored squares (green=biomass, silver=metal)
+- [x] Drops expire after 30 seconds if not collected
+- [x] Harvesters actively seek nearest drop instead of just orbiting
+- [x] Harvesters collect drops within radius 30
+- [x] Resources no longer gained directly from kills - must be collected
+
+**Guardian Unit (Implemented):**
+- [x] Defensive Tier 2 unit
+- [x] 70 HP, 8 damage, speed 35, size 12
+- [x] Purple color
+- [x] Patrols between core (60) and outer area (120)
+- [x] During combat, intercepts enemies closest to core
+- [x] Cost: 30 metal, 20 energy
 
 **In Progress:**
-- [ ] Resource drops from enemies (physical items to collect)
-- [ ] Harvester gathering behavior
-- [ ] More specialized units
+- [ ] Apply skill tree modifiers to gameplay
+- [ ] More enemy variety (biomass enemies)
+
+### Session 3 - Behavior Improvements
+
+**Unit Behavior Overhaul:**
+- [x] Harvesters no longer attack (damage = 0), only collect resources
+- [x] Converters stay very close to core, no direct attack, only damage aura
+- [x] Drones can pick up nearby resources (radius 20) and self-replicate when they collect enough (15 metal + 10 energy)
+- [x] Warriors focus purely on combat, intercepting enemies closest to core
+
+**Drone Self-Replication:**
+- Drones collect metal and energy when close to resource drops
+- When a drone has 15+ metal and 10+ energy, it spawns a new drone
+- New drone spawns near the parent drone
+- Creates exponential growth potential during extended combat
+
+**Continuous Waves:**
+- [x] Waves now auto-start after 3 second cooldown
+- [x] No manual SPACE key needed
+- [x] Creates constant pressure gameplay
+
+**Visual Improvements:**
+- [x] All player units now have a dark center dot for easy identification
+- [x] Helps distinguish player units from enemies at a glance
+
+**Enemy Type Rename (Human-Inspired):**
+- [x] Basic -> Soldier (standard infantry)
+- [x] Swarm -> Squad (group of soldiers)
+- [x] Scout and Tank remain the same
+- Future: Higher tier enemies can be alien/advanced
+
+**HUD Updates:**
+- [x] Removed SPACE reference (waves are automatic)
+- [x] Added R for restart to controls display
+
+### Session 4 - Skill Modifiers and Biomass Enemies
+
+**Skill Tree Modifiers Now Active:**
+- [x] HarvestSpeed: Increases harvester collection radius (25% per skill)
+- [x] ReplicationSpeed: Faster unit production (20% per skill)
+- [x] ReplicationCost: Reduced unit costs (15% per skill)
+- [x] BatchSize: Produce multiple units at once
+- [x] SwarmBonus: +1% damage per 10 units when skill unlocked
+
+**Biomass Enemies (Organic, Green-Themed):**
+
+| Type | Color | Health | Damage | Speed | Size | Behavior | Drops |
+|------|-------|--------|--------|-------|------|----------|-------|
+| Blob | Green | 40 * scale | 2 * scale | 20 | 18 | Slow, relentless | 15 biomass, 2 metal |
+| Swarmling | Bright Green | 6 * scale | 1 * scale | 70 | 5 | Fast, spawns in groups 4-8 | 4 biomass, 0.5 metal |
+| BioTank | Dark Green | 100 * scale | 8 * scale | 12 | 24 | Very slow, shoots projectiles | 25 biomass, 15 metal |
+
+**Enemy Progression Updated:**
+- Waves 1-2: Soldiers only
+- Waves 2-3: Soldiers, Scouts, Blobs
+- Waves 4-5: + Squads, Swarmlings
+- Waves 6-7: + Tanks
+- Waves 8+: All types including BioTanks
+
+**Wave Balancing:**
+- [x] BioTanks can now shoot (slower fire rate: 3s vs 2s for regular Tank)
+- [x] Swarmlings spawn in groups of 4-8 like Squads
+- [x] Blobs spawn in small groups of 1-2
 
 ### Known Issues / TODO
 
@@ -399,15 +485,15 @@ Enemy progression by wave:
 
 2. ~~**No health bars**~~ - FIXED, added to all units and core
 
-3. **Wave balancing** - Needs tuning for difficulty curve
+3. ~~**Wave balancing**~~ - IMPROVED with enemy variety and group spawning
 
 4. ~~**Skill tree**~~ - IMPLEMENTED with Bevy UI
 
 5. **Dioxus disabled** - GTK dependencies on NixOS caused issues. Using Bevy-only UI for now
 
-6. **Resource drops** - Need to implement drop system and harvester gathering (Phase 2)
+6. ~~**Resource drops**~~ - IMPLEMENTED with harvester and drone collection
 
-7. **Apply skill modifiers** - Skill tree unlocks don't affect gameplay yet
+7. ~~**Apply skill modifiers**~~ - IMPLEMENTED for all modifier types
 
 ### Technical Notes
 
@@ -434,7 +520,10 @@ nix develop -c cargo run
 - Different visual shapes per unit type (not just squares)
 - Sound effects for combat/shooting
 - Wave completion rewards displayed on screen
-- Starting warrior units
+- Visual effects for skill tree unlocks
+- More skill tree nodes (Adaptation, Stealth branches)
+- Energy enemies that drop energy
+- Advanced enemies (Asgard, Ancient types)
 
 ### Settings to Add Later
 

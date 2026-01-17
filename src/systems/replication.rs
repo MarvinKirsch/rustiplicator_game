@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 
 use crate::components::UnitType;
-use crate::resources::{GameData, ResourceCost};
+use crate::resources::{GameData, ResourceCost, SkillTree, ModifierType};
 
 /// Resource for tracking replication queue
 #[derive(Resource, Default)]
@@ -21,6 +21,7 @@ pub struct ReplicationOrder {
 pub fn replication(
     mut game_data: ResMut<GameData>,
     queue: Option<ResMut<ReplicationQueue>>,
+    skill_tree: Option<Res<SkillTree>>,
     time: Res<Time>,
 ) {
     // If no queue resource, skip (will be added when needed)
@@ -37,16 +38,30 @@ pub fn replication(
     // Base replication time (seconds per unit)
     let base_time = 0.5;
 
-    queue.current_progress += delta;
+    // Apply replication speed modifier from skill tree
+    let speed_modifier = skill_tree
+        .as_ref()
+        .map(|st| st.get_modifier(ModifierType::ReplicationSpeed))
+        .unwrap_or(1.0);
+
+    // Faster replication with higher speed modifier
+    queue.current_progress += delta * speed_modifier as f32;
 
     // Check if unit is complete
     if queue.current_progress >= base_time {
         if let Some(order) = queue.queue.first_mut() {
-            // Complete one unit
-            game_data.units.add(order.unit_type, 1);
-            game_data.stats.total_units_produced += 1;
+            // Get batch size modifier (base 1, can be increased by skills)
+            let batch_modifier = skill_tree
+                .as_ref()
+                .map(|st| st.get_modifier(ModifierType::BatchSize))
+                .unwrap_or(1.0);
+            let batch_size = (batch_modifier as u32).max(1).min(order.count);
 
-            order.count -= 1;
+            // Complete batch_size units at once
+            game_data.units.add(order.unit_type, batch_size);
+            game_data.stats.total_units_produced += batch_size as u64;
+
+            order.count = order.count.saturating_sub(batch_size);
             if order.count == 0 {
                 queue.queue.remove(0);
             }

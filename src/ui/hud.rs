@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
 use crate::components::UnitType;
-use crate::resources::GameData;
+use crate::resources::{GameData, SkillTree, ModifierType};
 use crate::systems::ReplicationQueue;
 
 pub struct HudPlugin;
@@ -66,7 +66,7 @@ fn setup_hud(mut commands: Commands) {
 
             // Controls
             parent.spawn((
-                Text::new("[H]Harv [D]Drone [W]War [C]Conv  [SPACE]Wave [T]Skills"),
+                Text::new("[H]Harv [D]Drone [W]War [C]Conv [G]Guard  [T]Skills  [R]Restart"),
                 TextFont { font_size: 14.0, ..default() },
                 TextColor(Color::srgb(0.5, 0.5, 0.5)),
                 InfoText,
@@ -93,11 +93,12 @@ fn update_unit_text(
         let u = &game_data.units;
         let queue_size: u32 = queue.queue.iter().map(|o| o.count).sum();
         **text = format!(
-            "{}H {}D {}W {}C | Building: {}",
+            "{}H {}D {}W {}C {}G | Queue: {}",
             u.get(UnitType::Harvester),
             u.get(UnitType::Drone),
             u.get(UnitType::Warrior),
             u.get(UnitType::Converter),
+            u.get(UnitType::Guardian),
             queue_size
         );
     }
@@ -126,50 +127,77 @@ fn handle_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut game_data: ResMut<GameData>,
     mut queue: ResMut<ReplicationQueue>,
+    skill_tree: Option<Res<SkillTree>>,
 ) {
     use crate::systems::ReplicationOrder;
 
+    // Get cost reduction modifier from skill tree
+    let cost_modifier = skill_tree
+        .as_ref()
+        .map(|st| st.get_modifier(ModifierType::ReplicationCost))
+        .unwrap_or(1.0);
+
+    // Helper to apply cost modifier
+    let apply_cost = |base: f64| -> f64 { base * cost_modifier };
+
     // Tier 1 units: Metal + Energy only
     // Harvester: 10 metal, 5 energy
+    let harv_metal = apply_cost(10.0);
+    let harv_energy = apply_cost(5.0);
     if keyboard.just_pressed(KeyCode::KeyH)
-        && game_data.resources.metal >= 10.0
-        && game_data.resources.energy >= 5.0
+        && game_data.resources.metal >= harv_metal
+        && game_data.resources.energy >= harv_energy
     {
-        game_data.resources.metal -= 10.0;
-        game_data.resources.energy -= 5.0;
+        game_data.resources.metal -= harv_metal;
+        game_data.resources.energy -= harv_energy;
         queue.queue.push(ReplicationOrder { unit_type: UnitType::Harvester, count: 1 });
     }
 
-    // Drone: 15 metal, 10 energy
+    // Drone: 12 metal, 8 energy (reduced from 15/10)
+    let drone_metal = apply_cost(12.0);
+    let drone_energy = apply_cost(8.0);
     if keyboard.just_pressed(KeyCode::KeyD)
-        && game_data.resources.metal >= 15.0
-        && game_data.resources.energy >= 10.0
+        && game_data.resources.metal >= drone_metal
+        && game_data.resources.energy >= drone_energy
     {
-        game_data.resources.metal -= 15.0;
-        game_data.resources.energy -= 10.0;
+        game_data.resources.metal -= drone_metal;
+        game_data.resources.energy -= drone_energy;
         queue.queue.push(ReplicationOrder { unit_type: UnitType::Drone, count: 1 });
     }
 
-    // Tier 2 units: Metal + Energy + Biomass
-    // Warrior: 20 metal, 10 energy, 15 biomass
+    // Warrior: 20 metal, 15 energy (tier 2 but metal-only for now)
+    let warr_metal = apply_cost(20.0);
+    let warr_energy = apply_cost(15.0);
     if keyboard.just_pressed(KeyCode::KeyW)
-        && game_data.resources.metal >= 20.0
-        && game_data.resources.energy >= 10.0
-        && game_data.resources.biomass >= 15.0
+        && game_data.resources.metal >= warr_metal
+        && game_data.resources.energy >= warr_energy
     {
-        game_data.resources.metal -= 20.0;
-        game_data.resources.energy -= 10.0;
-        game_data.resources.biomass -= 15.0;
+        game_data.resources.metal -= warr_metal;
+        game_data.resources.energy -= warr_energy;
         queue.queue.push(ReplicationOrder { unit_type: UnitType::Warrior, count: 1 });
     }
 
-    // Converter: 25 metal, 15 energy (converts metal to biomass)
+    // Converter: 25 metal, 15 energy (converts biomass to metal)
+    let conv_metal = apply_cost(25.0);
+    let conv_energy = apply_cost(15.0);
     if keyboard.just_pressed(KeyCode::KeyC)
-        && game_data.resources.metal >= 25.0
-        && game_data.resources.energy >= 15.0
+        && game_data.resources.metal >= conv_metal
+        && game_data.resources.energy >= conv_energy
     {
-        game_data.resources.metal -= 25.0;
-        game_data.resources.energy -= 15.0;
+        game_data.resources.metal -= conv_metal;
+        game_data.resources.energy -= conv_energy;
         queue.queue.push(ReplicationOrder { unit_type: UnitType::Converter, count: 1 });
+    }
+
+    // Guardian: 30 metal, 20 energy (defensive unit)
+    let guard_metal = apply_cost(30.0);
+    let guard_energy = apply_cost(20.0);
+    if keyboard.just_pressed(KeyCode::KeyG)
+        && game_data.resources.metal >= guard_metal
+        && game_data.resources.energy >= guard_energy
+    {
+        game_data.resources.metal -= guard_metal;
+        game_data.resources.energy -= guard_energy;
+        queue.queue.push(ReplicationOrder { unit_type: UnitType::Guardian, count: 1 });
     }
 }

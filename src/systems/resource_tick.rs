@@ -35,18 +35,18 @@ pub fn resource_tick(mut game_data: ResMut<GameData>, time: Res<Time>) {
     let energy_regen = (base_energy + harvester_count * harvester_energy) * delta;
     game_data.resources.energy += energy_regen;
 
-    // Converter units: Convert metal to biomass
+    // Converter units: Convert biomass to metal
     let converter_count = game_data.units.get(UnitType::Converter) as f64;
     if converter_count > 0.0 {
-        // Each converter converts 0.5 metal to 1.0 biomass per second (2:1 ratio, net positive)
-        let conversion_rate = 0.5;  // Metal consumed per converter per second
-        let metal_to_convert = converter_count * conversion_rate * delta;
+        // Each converter converts 8 biomass to 2 metal per second (4:1 ratio)
+        let conversion_rate = 8.0;  // Biomass consumed per converter per second
+        let biomass_to_convert = converter_count * conversion_rate * delta;
 
-        // Only convert if we have excess metal (more than 20)
-        if game_data.resources.metal > 20.0 {
-            let actual_conversion = metal_to_convert.min(game_data.resources.metal - 20.0);
-            game_data.resources.metal -= actual_conversion;
-            game_data.resources.biomass += actual_conversion * 2.0;  // 2:1 biomass output
+        // Only convert if we have excess biomass (more than 20)
+        if game_data.resources.biomass > 20.0 {
+            let actual_conversion = biomass_to_convert.min(game_data.resources.biomass - 20.0);
+            game_data.resources.biomass -= actual_conversion;
+            game_data.resources.metal += actual_conversion * 0.25;  // 4:1 ratio (8 biomass -> 2 metal)
         }
     }
 }

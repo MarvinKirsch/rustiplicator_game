@@ -3,7 +3,7 @@ use rand::Rng;
 use std::f32::consts::PI;
 
 use crate::components::UnitType;
-use crate::resources::GameData;
+use crate::resources::{GameData, SkillTree, ModifierType};
 use crate::systems::ReplicationQueue;
 
 // Components
@@ -14,6 +14,8 @@ pub struct SwarmUnit {
     pub max_health: f32,
     pub damage: f32,
     pub swarm_group: u8,  // 0-3, units only flock with same group
+    pub collected_metal: f64,    // For drone self-replication
+    pub collected_energy: f64,
 }
 
 // Resource for tracking swarm group assignment
@@ -28,10 +30,15 @@ pub struct HealthBar;
 
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum EnemyType {
-    Basic,  // Standard enemy
-    Scout,  // Fast, weak
-    Tank,   // Slow, tanky
-    Swarm,  // Many, very weak
+    // Human/Metal enemies (drop metal)
+    Soldier,   // Basic infantry
+    Scout,     // Fast recon unit
+    Tank,      // Armored vehicle
+    Squad,     // Group of soldiers
+    // Biomass enemies (drop biomass)
+    Blob,      // Slow, high HP organic creature
+    Swarmling, // Small fast organic, spawns in groups
+    BioTank,   // Organic tank variant, drops both
 }
 
 #[derive(Component)]
@@ -62,18 +69,47 @@ pub struct EnemyProjectile {
     pub lifetime: f32,
 }
 
+// Resource drop from dead enemies
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum ResourceType {
+    Biomass,
+    Metal,
+    Energy,
+}
+
+#[derive(Component)]
+pub struct ResourceDrop {
+    pub resource_type: ResourceType,
+    pub amount: f64,
+    pub lifetime: f32,  // Expires after this many seconds
+}
+
 // Timer for tank shooting
 #[derive(Component)]
 pub struct ShootTimer(pub f32);
 
 // Resources
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct WaveState {
     pub wave_number: u32,
     pub enemies_remaining: u32,
     pub enemies_to_spawn: u32,
     pub in_combat: bool,
     pub spawn_timer: f32,
+    pub wave_cooldown: f32,  // Time between waves
+}
+
+impl Default for WaveState {
+    fn default() -> Self {
+        Self {
+            wave_number: 0,
+            enemies_remaining: 0,
+            enemies_to_spawn: 0,
+            in_combat: false,
+            spawn_timer: 0.0,
+            wave_cooldown: 3.0,  // Start first wave after 3 seconds
+        }
+    }
 }
 
 pub struct WavePlugin;
@@ -92,13 +128,16 @@ impl Plugin for WavePlugin {
                 update_projectiles,
                 move_units,
                 unit_behaviors,
+                converter_damage_aura,
                 handle_combat,
                 projectile_hits,
                 enemies_attack_core,
+                update_resource_drops,
+                harvester_collect_drops,
+                drone_self_replicate,
                 update_health_bars,
                 check_wave_complete,
                 check_game_over,
-                handle_attack_input,
                 handle_restart,
             ));
     }
@@ -161,14 +200,19 @@ fn spawn_initial_units(mut commands: Commands, game_data: Res<GameData>, mut gro
     }
 }
 
+fn get_unit_stats(unit_type: UnitType) -> (f32, f32, Color, f32) {
+    match unit_type {
+        UnitType::Harvester => (20.0, 0.0, Color::srgb(0.2, 0.8, 0.2), 10.0),   // Green, no attack
+        UnitType::Drone => (45.0, 5.0, Color::srgb(0.4, 0.4, 1.0), 10.0),       // Blue, buffed HP from 30->45
+        UnitType::Warrior => (60.0, 12.0, Color::srgb(0.8, 0.2, 0.2), 10.0),    // Red
+        UnitType::Converter => (80.0, 0.0, Color::srgb(0.9, 0.6, 0.1), 16.0),   // Orange-gold, no attack, aura only
+        UnitType::Guardian => (70.0, 8.0, Color::srgb(0.6, 0.3, 0.8), 12.0),    // Purple, defensive
+        _ => (25.0, 3.0, Color::srgb(0.6, 0.6, 0.6), 10.0),
+    }
+}
+
 fn spawn_swarm_unit(commands: &mut Commands, rng: &mut impl Rng, unit_type: UnitType, swarm_group: u8) {
-    let (health, damage, color) = match unit_type {
-        UnitType::Harvester => (20.0, 2.0, Color::srgb(0.2, 0.8, 0.2)),  // Green
-        UnitType::Drone => (30.0, 5.0, Color::srgb(0.4, 0.4, 1.0)),       // Blue
-        UnitType::Warrior => (60.0, 12.0, Color::srgb(0.8, 0.2, 0.2)),    // Red
-        UnitType::Converter => (25.0, 0.0, Color::srgb(0.9, 0.6, 0.1)),   // Orange-gold
-        _ => (25.0, 3.0, Color::srgb(0.6, 0.6, 0.6)),
-    };
+    let (health, damage, color, size) = get_unit_stats(unit_type);
 
     // Spawn near center, with group-based offset
     let group_offset = swarm_group as f32 * PI / 2.0;  // Each group starts at different angle
@@ -180,31 +224,105 @@ fn spawn_swarm_unit(commands: &mut Commands, rng: &mut impl Rng, unit_type: Unit
     commands.spawn((
         Sprite {
             color,
-            custom_size: Some(Vec2::new(10.0, 10.0)),
+            custom_size: Some(Vec2::new(size, size)),
             ..default()
         },
         Transform::from_xyz(x, y, 0.0),
-        SwarmUnit { unit_type, health, max_health: health, damage, swarm_group },
+        SwarmUnit {
+            unit_type,
+            health,
+            max_health: health,
+            damage,
+            swarm_group,
+            collected_metal: 0.0,
+            collected_energy: 0.0,
+        },
         Velocity(Vec2::ZERO),
     )).with_children(|parent| {
         // Health bar background (dark)
+        let bar_width = size + 2.0;
         parent.spawn((
             Sprite {
                 color: Color::srgb(0.2, 0.2, 0.2),
-                custom_size: Some(Vec2::new(12.0, 2.0)),
+                custom_size: Some(Vec2::new(bar_width, 2.0)),
                 ..default()
             },
-            Transform::from_xyz(0.0, 8.0, 0.1),
+            Transform::from_xyz(0.0, size / 2.0 + 4.0, 0.1),
         ));
         // Health bar foreground (green)
         parent.spawn((
             Sprite {
                 color: Color::srgb(0.2, 1.0, 0.2),
-                custom_size: Some(Vec2::new(12.0, 2.0)),
+                custom_size: Some(Vec2::new(bar_width, 2.0)),
                 ..default()
             },
-            Transform::from_xyz(0.0, 8.0, 0.2),
+            Transform::from_xyz(0.0, size / 2.0 + 4.0, 0.2),
             HealthBar,
+        ));
+
+        // Center dot for player unit identification
+        parent.spawn((
+            Sprite {
+                color: Color::srgb(0.1, 0.1, 0.1),  // Dark dot
+                custom_size: Some(Vec2::new(3.0, 3.0)),
+                ..default()
+            },
+            Transform::from_xyz(0.0, 0.0, 0.5),
+        ));
+    });
+}
+
+// Spawn a unit at a specific position (used for drone self-replication)
+fn spawn_swarm_unit_at(commands: &mut Commands, unit_type: UnitType, pos: Vec2, swarm_group: u8) {
+    let (health, damage, color, size) = get_unit_stats(unit_type);
+
+    commands.spawn((
+        Sprite {
+            color,
+            custom_size: Some(Vec2::new(size, size)),
+            ..default()
+        },
+        Transform::from_xyz(pos.x, pos.y, 0.0),
+        SwarmUnit {
+            unit_type,
+            health,
+            max_health: health,
+            damage,
+            swarm_group,
+            collected_metal: 0.0,
+            collected_energy: 0.0,
+        },
+        Velocity(Vec2::ZERO),
+    )).with_children(|parent| {
+        // Health bar background (dark)
+        let bar_width = size + 2.0;
+        parent.spawn((
+            Sprite {
+                color: Color::srgb(0.2, 0.2, 0.2),
+                custom_size: Some(Vec2::new(bar_width, 2.0)),
+                ..default()
+            },
+            Transform::from_xyz(0.0, size / 2.0 + 4.0, 0.1),
+        ));
+        // Health bar foreground (green)
+        parent.spawn((
+            Sprite {
+                color: Color::srgb(0.2, 1.0, 0.2),
+                custom_size: Some(Vec2::new(bar_width, 2.0)),
+                ..default()
+            },
+            Transform::from_xyz(0.0, size / 2.0 + 4.0, 0.2),
+            HealthBar,
+        ));
+
+        // Center dot for player unit identification
+        parent.spawn((
+            Sprite {
+                color: Color::srgb(0.1, 0.1, 0.1),  // Dark dot
+                custom_size: Some(Vec2::new(3.0, 3.0)),
+                ..default()
+            },
+            Transform::from_xyz(0.0, 0.0, 0.5),
         ));
     });
 }
@@ -227,12 +345,14 @@ fn sync_built_units(
     let mut drone = 0u32;
     let mut warr = 0u32;
     let mut conv = 0u32;
+    let mut guard = 0u32;
     for unit in &existing_units {
         match unit.unit_type {
             UnitType::Harvester => harv += 1,
             UnitType::Drone => drone += 1,
             UnitType::Warrior => warr += 1,
             UnitType::Converter => conv += 1,
+            UnitType::Guardian => guard += 1,
             _ => {}
         }
     }
@@ -244,6 +364,7 @@ fn sync_built_units(
     let need_drone = game_data.units.get(UnitType::Drone).saturating_sub(drone);
     let need_warr = game_data.units.get(UnitType::Warrior).saturating_sub(warr);
     let need_conv = game_data.units.get(UnitType::Converter).saturating_sub(conv);
+    let need_guard = game_data.units.get(UnitType::Guardian).saturating_sub(guard);
 
     for _ in 0..need_harv {
         let group = group_counter.0 % NUM_SWARM_GROUPS;
@@ -265,6 +386,11 @@ fn sync_built_units(
         group_counter.0 = group_counter.0.wrapping_add(1);
         spawn_swarm_unit(&mut commands, &mut rng, UnitType::Converter, group);
     }
+    for _ in 0..need_guard {
+        let group = group_counter.0 % NUM_SWARM_GROUPS;
+        group_counter.0 = group_counter.0.wrapping_add(1);
+        spawn_swarm_unit(&mut commands, &mut rng, UnitType::Guardian, group);
+    }
 }
 
 fn spawn_enemies_circle(
@@ -272,7 +398,20 @@ fn spawn_enemies_circle(
     mut wave: ResMut<WaveState>,
     time: Res<Time>,
 ) {
-    if !wave.in_combat || wave.enemies_to_spawn == 0 {
+    // Auto-start next wave after cooldown
+    if !wave.in_combat {
+        wave.wave_cooldown -= time.delta_secs();
+        if wave.wave_cooldown <= 0.0 {
+            // Start new wave
+            wave.in_combat = true;
+            wave.enemies_to_spawn = 5 + wave.wave_number * 3;
+            wave.enemies_remaining = 0;
+            wave.spawn_timer = 0.0;
+        }
+        return;
+    }
+
+    if wave.enemies_to_spawn == 0 {
         return;
     }
 
@@ -287,8 +426,9 @@ fn spawn_enemies_circle(
 
         // Group size varies by enemy type
         let group_size = match enemy_type {
-            EnemyType::Swarm => rng.random_range(4..=8).min(wave.enemies_to_spawn),
-            EnemyType::Tank => 1.min(wave.enemies_to_spawn),
+            EnemyType::Squad | EnemyType::Swarmling => rng.random_range(4..=8).min(wave.enemies_to_spawn),
+            EnemyType::Tank | EnemyType::BioTank => 1.min(wave.enemies_to_spawn),
+            EnemyType::Blob => rng.random_range(1..=2).min(wave.enemies_to_spawn),  // Blobs come in small groups
             _ => rng.random_range(2..=4).min(wave.enemies_to_spawn),
         };
 
@@ -310,21 +450,39 @@ fn spawn_enemies_circle(
 fn pick_enemy_type(rng: &mut impl Rng, wave_number: u32) -> EnemyType {
     let roll: f32 = rng.random();
 
-    // Later waves get harder enemy types
+    // Later waves get harder enemy types and introduce biomass enemies
     if wave_number < 2 {
-        EnemyType::Basic
+        // Early: just soldiers
+        EnemyType::Soldier
     } else if wave_number < 4 {
-        if roll < 0.7 { EnemyType::Basic }
-        else { EnemyType::Scout }
+        // Wave 2-3: soldiers, scouts, and first biomass (blobs)
+        if roll < 0.5 { EnemyType::Soldier }
+        else if roll < 0.7 { EnemyType::Scout }
+        else { EnemyType::Blob }  // Slow biomass enemies
     } else if wave_number < 6 {
-        if roll < 0.5 { EnemyType::Basic }
-        else if roll < 0.75 { EnemyType::Scout }
-        else { EnemyType::Swarm }
-    } else {
-        if roll < 0.3 { EnemyType::Basic }
-        else if roll < 0.5 { EnemyType::Scout }
-        else if roll < 0.7 { EnemyType::Swarm }
+        // Wave 4-5: add swarmlings and squads
+        if roll < 0.3 { EnemyType::Soldier }
+        else if roll < 0.45 { EnemyType::Scout }
+        else if roll < 0.6 { EnemyType::Squad }
+        else if roll < 0.8 { EnemyType::Blob }
+        else { EnemyType::Swarmling }
+    } else if wave_number < 8 {
+        // Wave 6-7: add tanks
+        if roll < 0.2 { EnemyType::Soldier }
+        else if roll < 0.35 { EnemyType::Scout }
+        else if roll < 0.5 { EnemyType::Squad }
+        else if roll < 0.65 { EnemyType::Blob }
+        else if roll < 0.8 { EnemyType::Swarmling }
         else { EnemyType::Tank }
+    } else {
+        // Wave 8+: all types including bio-tanks
+        if roll < 0.15 { EnemyType::Soldier }
+        else if roll < 0.25 { EnemyType::Scout }
+        else if roll < 0.4 { EnemyType::Squad }
+        else if roll < 0.55 { EnemyType::Blob }
+        else if roll < 0.7 { EnemyType::Swarmling }
+        else if roll < 0.85 { EnemyType::Tank }
+        else { EnemyType::BioTank }
     }
 }
 
@@ -332,7 +490,8 @@ fn spawn_enemy(commands: &mut Commands, x: f32, y: f32, enemy_type: EnemyType, w
     let wave_scale = 1.0 + wave_number as f32 * 0.15;
 
     let (health, damage, speed, size, color, biomass, metal) = match enemy_type {
-        EnemyType::Basic => (
+        // Human/Metal enemies
+        EnemyType::Soldier => (
             20.0 * wave_scale,
             3.0 * wave_scale,
             40.0,
@@ -356,13 +515,38 @@ fn spawn_enemy(commands: &mut Commands, x: f32, y: f32, enemy_type: EnemyType, w
             Color::srgb(0.6, 0.1, 0.1),  // Dark red
             15.0, 10.0
         ),
-        EnemyType::Swarm => (
+        EnemyType::Squad => (
             8.0 * wave_scale,
             1.5 * wave_scale,
             55.0,
             6.0,
             Color::srgb(1.0, 0.5, 0.8),  // Pink
             2.0, 0.5
+        ),
+        // Biomass enemies (organic, green-themed)
+        EnemyType::Blob => (
+            40.0 * wave_scale,  // High HP
+            2.0 * wave_scale,   // Low damage
+            20.0,               // Very slow
+            18.0,               // Large
+            Color::srgb(0.2, 0.7, 0.3),  // Green
+            15.0, 2.0           // Lots of biomass, little metal
+        ),
+        EnemyType::Swarmling => (
+            6.0 * wave_scale,   // Low HP
+            1.0 * wave_scale,   // Low damage
+            70.0,               // Fast
+            5.0,                // Small
+            Color::srgb(0.4, 0.8, 0.2),  // Bright green
+            4.0, 0.5            // Small biomass drop
+        ),
+        EnemyType::BioTank => (
+            100.0 * wave_scale, // Very high HP
+            8.0 * wave_scale,   // Medium-high damage
+            12.0,               // Very slow
+            24.0,               // Largest
+            Color::srgb(0.3, 0.5, 0.2),  // Dark green
+            25.0, 15.0          // Lots of both resources
         ),
     };
 
@@ -409,9 +593,11 @@ fn spawn_enemy(commands: &mut Commands, x: f32, y: f32, enemy_type: EnemyType, w
         ));
     });
 
-    // Add shoot timer for tanks
-    if enemy_type == EnemyType::Tank {
-        entity.insert(ShootTimer(2.0));
+    // Add shoot timer for tanks and bio-tanks
+    if enemy_type == EnemyType::Tank || enemy_type == EnemyType::BioTank {
+        // Bio-tanks shoot slower but deal more splash damage (same component, different behavior in future)
+        let shoot_interval = if enemy_type == EnemyType::BioTank { 3.0 } else { 2.0 };
+        entity.insert(ShootTimer(shoot_interval));
     }
 }
 
@@ -464,12 +650,12 @@ fn enemy_behaviors(
         };
 
         match enemy.enemy_type {
-            EnemyType::Basic | EnemyType::Swarm | EnemyType::Tank => {
+            EnemyType::Soldier | EnemyType::Squad | EnemyType::Tank => {
                 // Simple: head directly to core
                 velocity.0 = to_core * enemy.speed + boundary_force;
             }
 
-            EnemyType::Scout => {
+            EnemyType::Scout | EnemyType::Swarmling => {
                 // Fast, avoids player swarm units while heading to core
                 let mut avoidance = Vec2::ZERO;
                 for swarm_tf in &swarm_query {
@@ -484,6 +670,11 @@ fn enemy_behaviors(
                 let avoidance_clamped = avoidance.clamp_length_max(1.0);
                 let combined = (core_pull + avoidance_clamped).normalize_or_zero();
                 velocity.0 = combined * enemy.speed + boundary_force;
+            }
+
+            EnemyType::Blob | EnemyType::BioTank => {
+                // Slow but relentless, ignores player units, heads straight to core
+                velocity.0 = to_core * enemy.speed + boundary_force;
             }
         }
     }
@@ -504,7 +695,7 @@ fn enemy_separation(
 
         let min_dist = match enemy.enemy_type {
             EnemyType::Tank => 30.0,
-            EnemyType::Swarm => 12.0,  // Already handled by boid separation
+            EnemyType::Squad => 12.0,  // Already handled by boid separation
             _ => 20.0,
         };
 
@@ -626,15 +817,51 @@ fn projectile_hits(
     }
 }
 
+// Converters emit a damage aura that hurts nearby enemies
+fn converter_damage_aura(
+    time: Res<Time>,
+    swarm_query: Query<(&Transform, &SwarmUnit)>,
+    mut enemy_query: Query<(&Transform, &mut EnemyUnit)>,
+) {
+    let aura_radius = 50.0;
+    let aura_dps = 3.0;  // Damage per second
+
+    // Find all converters
+    for (conv_tf, unit) in &swarm_query {
+        if unit.unit_type != UnitType::Converter { continue; }
+
+        let conv_pos = conv_tf.translation.truncate();
+
+        // Damage nearby enemies
+        for (enemy_tf, mut enemy) in &mut enemy_query {
+            let dist = conv_pos.distance(enemy_tf.translation.truncate());
+            if dist < aura_radius {
+                // More damage the closer they are
+                let damage = aura_dps * (1.0 - dist / aura_radius) * time.delta_secs();
+                enemy.health -= damage;
+            }
+        }
+    }
+}
+
 fn handle_combat(
     mut commands: Commands,
     mut game_data: ResMut<GameData>,
+    skill_tree: Option<Res<SkillTree>>,
     mut swarm_query: Query<(Entity, &Transform, &mut SwarmUnit), Without<EnemyUnit>>,
     mut enemy_query: Query<(Entity, &Transform, &mut EnemyUnit), Without<SwarmUnit>>,
 ) {
     use std::collections::HashSet;
     let mut dead_enemies: HashSet<Entity> = HashSet::new();
     let mut dead_swarm: HashSet<Entity> = HashSet::new();
+
+    // Calculate swarm bonus: +X% damage per 10 units
+    let total_units = game_data.units.total();
+    let swarm_bonus_per_10 = skill_tree
+        .as_ref()
+        .map(|st| st.get_modifier(ModifierType::SwarmBonus) - 1.0)  // Get the bonus amount (starts at 1.0)
+        .unwrap_or(0.0);
+    let damage_multiplier = 1.0 + (total_units as f64 / 10.0) * swarm_bonus_per_10;
 
     for (swarm_entity, swarm_tf, mut swarm) in &mut swarm_query {
         if dead_swarm.contains(&swarm_entity) { continue; }
@@ -648,13 +875,18 @@ fn handle_combat(
                 // Aggro on contact
                 enemy.aggro = true;
 
-                // Combat
-                enemy.health -= swarm.damage * 0.1;
+                // Combat with swarm damage bonus
+                let boosted_damage = swarm.damage as f64 * damage_multiplier;
+                enemy.health -= boosted_damage as f32 * 0.1;
                 swarm.health -= enemy.damage * 0.05;
 
                 if enemy.health <= 0.0 && !dead_enemies.contains(&enemy_entity) {
-                    game_data.resources.biomass += enemy.reward_biomass;
-                    game_data.resources.metal += enemy.reward_metal;
+                    // Spawn resource drops instead of direct resource gain
+                    let pos = enemy_tf.translation.truncate();
+                    spawn_resource_drop(&mut commands, pos, ResourceType::Metal, enemy.reward_metal);
+                    if enemy.reward_biomass > 0.0 {
+                        spawn_resource_drop(&mut commands, pos + Vec2::new(5.0, 0.0), ResourceType::Biomass, enemy.reward_biomass);
+                    }
                     game_data.stats.total_enemies_destroyed += 1;
                     dead_enemies.insert(enemy_entity);
                 }
@@ -684,6 +916,7 @@ fn unit_behaviors(
     wave: Res<WaveState>,
     mut swarm_query: Query<(Entity, &Transform, &mut Velocity, &SwarmUnit)>,
     enemy_query: Query<(&Transform, &EnemyUnit)>,
+    drop_query: Query<&Transform, With<ResourceDrop>>,
 ) {
     // Collect all swarm unit data for boid calculations
     let units: Vec<(Entity, Vec2, Vec2, UnitType, u8)> = swarm_query
@@ -765,16 +998,35 @@ fn unit_behaviors(
                     Vec2::new(-to_center.y, to_center.x) * 0.2
                 }
             }
-            // Harvesters: Orbit around base
+            // Harvesters: Seek resource drops, or orbit base if none
             UnitType::Harvester => {
-                if dist_from_center > 100.0 {
-                    -pos.normalize_or_zero()
-                } else if dist_from_center < 50.0 {
-                    pos.normalize_or_zero()
+                // Find nearest resource drop
+                if let Some(drop_tf) = drop_query.iter()
+                    .min_by(|a, b| {
+                        let da = a.translation.truncate().distance(pos);
+                        let db = b.translation.truncate().distance(pos);
+                        da.partial_cmp(&db).unwrap()
+                    })
+                {
+                    let drop_pos = drop_tf.translation.truncate();
+                    let dist_to_drop = pos.distance(drop_pos);
+                    if dist_to_drop > 10.0 {
+                        // Move toward drop
+                        (drop_pos - pos).normalize_or_zero()
+                    } else {
+                        // Very close, slow down
+                        (drop_pos - pos).normalize_or_zero() * 0.3
+                    }
                 } else {
-                    // Orbit: perpendicular to center direction
-                    let to_center = -pos.normalize_or_zero();
-                    Vec2::new(-to_center.y, to_center.x) * 0.5
+                    // No drops, orbit base
+                    if dist_from_center > 100.0 {
+                        -pos.normalize_or_zero()
+                    } else if dist_from_center < 50.0 {
+                        pos.normalize_or_zero()
+                    } else {
+                        let to_center = -pos.normalize_or_zero();
+                        Vec2::new(-to_center.y, to_center.x) * 0.5
+                    }
                 }
             }
             // Drones: Chase nearest enemy when in combat
@@ -795,6 +1047,34 @@ fn unit_behaviors(
                     -pos.normalize_or_zero()
                 } else {
                     Vec2::ZERO
+                }
+            }
+            // Guardians: Patrol between core and harvesters, intercept threats
+            UnitType::Guardian => {
+                if wave.in_combat {
+                    // Find enemies closest to harvesters or core
+                    if let Some((enemy_tf, _)) = enemy_query.iter()
+                        .min_by(|a, b| {
+                            let da = a.0.translation.length();
+                            let db = b.0.translation.length();
+                            da.partial_cmp(&db).unwrap()
+                        })
+                    {
+                        (enemy_tf.translation.truncate() - pos).normalize_or_zero()
+                    } else {
+                        -pos.normalize_or_zero()
+                    }
+                } else {
+                    // Patrol between core and outer area
+                    if dist_from_center > 120.0 {
+                        -pos.normalize_or_zero()
+                    } else if dist_from_center < 60.0 {
+                        pos.normalize_or_zero()
+                    } else {
+                        // Slow patrol orbit
+                        let to_center = -pos.normalize_or_zero();
+                        Vec2::new(-to_center.y, to_center.x) * 0.3
+                    }
                 }
             }
             // Warriors: Intercept enemies closest to core
@@ -826,6 +1106,7 @@ fn unit_behaviors(
             UnitType::Drone => 70.0,
             UnitType::Warrior => 50.0,
             UnitType::Converter => 15.0,  // Very slow
+            UnitType::Guardian => 35.0,   // Medium speed
             _ => 40.0,
         };
 
@@ -940,6 +1221,7 @@ fn check_wave_complete(
         wave.in_combat = false;
         wave.wave_number += 1;
         wave.enemies_remaining = 0;
+        wave.wave_cooldown = 3.0;  // 3 seconds until next wave
         game_data.resources.data += 10.0 * wave.wave_number as f64;
     }
 }
@@ -962,7 +1244,7 @@ fn handle_restart(
     mut commands: Commands,
     mut wave: ResMut<WaveState>,
     mut game_data: ResMut<GameData>,
-    all_units: Query<Entity, Or<(With<SwarmUnit>, With<EnemyUnit>, With<HiveCore>, With<EnemyProjectile>)>>,
+    all_units: Query<Entity, Or<(With<SwarmUnit>, With<EnemyUnit>, With<HiveCore>, With<EnemyProjectile>, With<ResourceDrop>)>>,
 ) {
     if *state.get() == crate::game::GameState::GameOver && keyboard.just_pressed(KeyCode::KeyR) {
         // Despawn all game entities (including projectiles)
@@ -991,39 +1273,160 @@ fn handle_restart(
     }
 }
 
-fn handle_attack_input(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    mut wave: ResMut<WaveState>,
-    mut swarm_query: Query<(&Transform, &mut Velocity), With<SwarmUnit>>,
-    enemy_query: Query<&Transform, With<EnemyUnit>>,
+// Waves are now automatic - no manual input needed
+// This function is kept for potential future manual controls
+
+// Spawn a resource drop at position
+fn spawn_resource_drop(commands: &mut Commands, pos: Vec2, resource_type: ResourceType, amount: f64) {
+    let color = match resource_type {
+        ResourceType::Biomass => Color::srgb(0.1, 0.8, 0.3),  // Bright green
+        ResourceType::Metal => Color::srgb(0.6, 0.6, 0.7),    // Silver
+        ResourceType::Energy => Color::srgb(0.3, 0.7, 1.0),   // Cyan
+    };
+
+    // Small offset for visual variety
+    let mut rng = rand::rng();
+    let offset = Vec2::new(
+        rng.random_range(-8.0..8.0),
+        rng.random_range(-8.0..8.0),
+    );
+
+    commands.spawn((
+        Sprite {
+            color,
+            custom_size: Some(Vec2::new(6.0, 6.0)),
+            ..default()
+        },
+        Transform::from_xyz(pos.x + offset.x, pos.y + offset.y, 0.3),
+        ResourceDrop {
+            resource_type,
+            amount,
+            lifetime: 30.0,  // 30 seconds before expiring
+        },
+    ));
+}
+
+// Update resource drop lifetimes, despawn expired ones
+fn update_resource_drops(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut drops: Query<(Entity, &mut ResourceDrop)>,
 ) {
-    if keyboard.just_pressed(KeyCode::Space) && !wave.in_combat {
-        wave.in_combat = true;
-        wave.enemies_to_spawn = 5 + wave.wave_number * 3;
-        wave.enemies_remaining = 0;
-        wave.spawn_timer = 0.0;
+    for (entity, mut drop) in &mut drops {
+        drop.lifetime -= time.delta_secs();
+        if drop.lifetime <= 0.0 {
+            commands.entity(entity).despawn();
+        }
     }
+}
 
-    // Swarm units move toward nearest enemy
-    if wave.in_combat {
-        for (swarm_tf, mut vel) in &mut swarm_query {
-            let mut nearest_dist = f32::MAX;
-            let mut nearest_dir = Vec2::ZERO;
+// Harvesters and Drones collect nearby resource drops
+fn harvester_collect_drops(
+    mut commands: Commands,
+    mut game_data: ResMut<GameData>,
+    skill_tree: Option<Res<SkillTree>>,
+    mut swarm_units: Query<(&Transform, &mut SwarmUnit)>,
+    drops: Query<(Entity, &Transform, &ResourceDrop)>,
+) {
+    use std::collections::HashSet;
+    let mut collected_drops: HashSet<Entity> = HashSet::new();
 
-            for enemy_tf in &enemy_query {
-                let diff = enemy_tf.translation.truncate() - swarm_tf.translation.truncate();
-                let dist = diff.length();
-                if dist < nearest_dist {
-                    nearest_dist = dist;
-                    nearest_dir = diff.normalize_or_zero();
+    // Apply harvest speed modifier to collection radius
+    let harvest_modifier = skill_tree
+        .as_ref()
+        .map(|st| st.get_modifier(ModifierType::HarvestSpeed))
+        .unwrap_or(1.0) as f32;
+
+    let harvester_collect_radius = 30.0 * harvest_modifier;
+    let drone_collect_radius = 20.0;  // Drones don't benefit from harvest speed
+
+    // Find all harvesters and drones
+    for (unit_tf, mut unit) in &mut swarm_units {
+        let is_harvester = unit.unit_type == UnitType::Harvester;
+        let is_drone = unit.unit_type == UnitType::Drone;
+
+        if !is_harvester && !is_drone { continue; }
+
+        let unit_pos = unit_tf.translation.truncate();
+        let collect_radius = if is_harvester { harvester_collect_radius } else { drone_collect_radius };
+
+        // Check for nearby drops
+        for (drop_entity, drop_tf, drop) in &drops {
+            if collected_drops.contains(&drop_entity) { continue; }
+
+            let dist = unit_pos.distance(drop_tf.translation.truncate());
+            if dist < collect_radius {
+                if is_harvester {
+                    // Harvesters deposit directly to base resources
+                    match drop.resource_type {
+                        ResourceType::Biomass => game_data.resources.biomass += drop.amount,
+                        ResourceType::Metal => game_data.resources.metal += drop.amount,
+                        ResourceType::Energy => game_data.resources.energy += drop.amount,
+                    }
+                } else {
+                    // Drones collect into their own storage for self-replication
+                    match drop.resource_type {
+                        ResourceType::Metal => unit.collected_metal += drop.amount,
+                        ResourceType::Energy => unit.collected_energy += drop.amount,
+                        ResourceType::Biomass => {
+                            // Drones don't care about biomass, deposit to base
+                            game_data.resources.biomass += drop.amount;
+                        }
+                    }
                 }
-            }
-
-            if nearest_dist < f32::MAX {
-                vel.0 = nearest_dir * 60.0;
-            } else {
-                vel.0 = Vec2::ZERO;
+                collected_drops.insert(drop_entity);
             }
         }
+    }
+
+    // Despawn collected drops
+    for entity in collected_drops {
+        commands.entity(entity).despawn();
+    }
+}
+
+// Drones self-replicate when they collect enough resources
+fn drone_self_replicate(
+    mut commands: Commands,
+    mut game_data: ResMut<GameData>,
+    mut swarm_units: Query<(&Transform, &mut SwarmUnit)>,
+    mut group_counter: ResMut<SwarmGroupCounter>,
+) {
+    let metal_cost = 15.0;   // Same as normal drone cost
+    let energy_cost = 10.0;
+
+    let mut new_drones: Vec<(Vec2, u8)> = Vec::new();
+
+    for (transform, mut unit) in &mut swarm_units {
+        if unit.unit_type != UnitType::Drone { continue; }
+
+        // Check if drone has enough resources to replicate
+        if unit.collected_metal >= metal_cost && unit.collected_energy >= energy_cost {
+            // Consume resources
+            unit.collected_metal -= metal_cost;
+            unit.collected_energy -= energy_cost;
+
+            // Spawn new drone near this one
+            let pos = transform.translation.truncate();
+            let group = group_counter.0 % NUM_SWARM_GROUPS;
+            group_counter.0 = group_counter.0.wrapping_add(1);
+
+            new_drones.push((pos, group));
+
+            // Update game data
+            game_data.units.add(UnitType::Drone, 1);
+            game_data.stats.total_units_produced += 1;
+        }
+    }
+
+    // Spawn new drones
+    let mut rng = rand::rng();
+    for (pos, group) in new_drones {
+        // Spawn slightly offset from parent drone
+        let offset = Vec2::new(
+            rng.random_range(-15.0..15.0),
+            rng.random_range(-15.0..15.0),
+        );
+        spawn_swarm_unit_at(&mut commands, UnitType::Drone, pos + offset, group);
     }
 }
