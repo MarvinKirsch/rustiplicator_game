@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
 use crate::components::UnitType;
-use crate::resources::{GameData, SkillTree, ModifierType};
+use crate::resources::{GameData, SkillTree, ModifierType, MetaProgression};
 use crate::systems::ReplicationQueue;
 
 pub struct HudPlugin;
@@ -9,7 +9,7 @@ pub struct HudPlugin;
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, setup_hud)
-            .add_systems(Update, (update_resource_text, update_unit_text, update_wave_text, handle_input));
+            .add_systems(Update, (update_resource_text, update_unit_text, update_wave_text, update_legacy_text, update_info_text, handle_input));
     }
 }
 
@@ -24,6 +24,9 @@ struct WaveText;
 
 #[derive(Component)]
 struct InfoText;
+
+#[derive(Component)]
+struct LegacyText;
 
 fn setup_hud(mut commands: Commands) {
     commands
@@ -61,12 +64,21 @@ fn setup_hud(mut commands: Commands) {
                 Node { margin: UiRect::top(Val::Px(5.0)), ..default() },
             ));
 
+            // Legacy Points (meta progression)
+            parent.spawn((
+                Text::new("Legacy: ..."),
+                TextFont { font_size: 16.0, ..default() },
+                TextColor(Color::srgb(0.8, 0.6, 1.0)),
+                LegacyText,
+                Node { margin: UiRect::top(Val::Px(5.0)), ..default() },
+            ));
+
             // Spacer
             parent.spawn(Node { flex_grow: 1.0, ..default() });
 
             // Controls
             parent.spawn((
-                Text::new("[H]Harv [D]Drone [W]War [C]Conv [G]Guard  [T]Skills  [R]Restart"),
+                Text::new("[H]Harv [S]Scout [D]Drone [W]War [C]Conv [G]Guard  [T]Skills  [R]Restart"),
                 TextFont { font_size: 14.0, ..default() },
                 TextColor(Color::srgb(0.5, 0.5, 0.5)),
                 InfoText,
@@ -93,8 +105,9 @@ fn update_unit_text(
         let u = &game_data.units;
         let queue_size: u32 = queue.queue.iter().map(|o| o.count).sum();
         **text = format!(
-            "{}H {}D {}W {}C {}G | Queue: {}",
+            "{}H {}S {}D {}W {}C {}G | Queue: {}",
             u.get(UnitType::Harvester),
+            u.get(UnitType::Scout),
             u.get(UnitType::Drone),
             u.get(UnitType::Warrior),
             u.get(UnitType::Converter),
@@ -107,6 +120,7 @@ fn update_unit_text(
 fn update_wave_text(
     wave: Option<Res<crate::systems::WaveState>>,
     core_query: Query<&crate::systems::wave::HiveCore>,
+    game_data: Res<GameData>,
     mut query: Query<&mut Text, With<WaveText>>,
 ) {
     let Some(wave) = wave else { return };
@@ -114,22 +128,130 @@ fn update_wave_text(
 
     for mut text in &mut query {
         if core_hp <= 0.0 {
-            **text = "GAME OVER - Core destroyed! Press R to restart".to_string();
+            // Calculate what was earned
+            let earned_lp = MetaProgression::calculate_run_reward(
+                wave.wave_number,
+                game_data.stats.total_enemies_destroyed
+            );
+            **text = format!(
+                "GAME OVER! Wave {} | +{} LP | [1-8] Buy Upgrades | [R] Restart",
+                wave.wave_number, earned_lp
+            );
         } else if wave.in_combat {
             **text = format!("WAVE {} - COMBAT! | Core: {:.0}%", wave.wave_number + 1, core_hp);
         } else {
-            **text = format!("Wave {} | Core: {:.0}% | Press SPACE", wave.wave_number, core_hp);
+            **text = format!("Wave {} | Core: {:.0}% | Next wave in {:.0}s", wave.wave_number, core_hp, wave.wave_cooldown.max(0.0));
+        }
+    }
+}
+
+fn update_legacy_text(
+    meta: Res<MetaProgression>,
+    mut query: Query<&mut Text, With<LegacyText>>,
+) {
+    for mut text in &mut query {
+        let bonuses = &meta.upgrades;
+        let mut active_bonuses = Vec::new();
+
+        if bonuses.unit_damage > 0 {
+            active_bonuses.push(format!("+{}% Dmg", bonuses.unit_damage * 5));
+        }
+        if bonuses.unit_hp > 0 {
+            active_bonuses.push(format!("+{}% HP", bonuses.unit_hp * 5));
+        }
+        if bonuses.resource_gain > 0 {
+            active_bonuses.push(format!("+{}% Res", bonuses.resource_gain * 5));
+        }
+        if bonuses.core_hp > 0 {
+            active_bonuses.push(format!("+{} Core", bonuses.core_hp * 10));
+        }
+
+        let bonus_str = if active_bonuses.is_empty() {
+            String::new()
+        } else {
+            format!(" | {}", active_bonuses.join(" "))
+        };
+
+        **text = format!(
+            "LP: {} | Best: W{} | Runs: {}{}",
+            meta.legacy_points,
+            meta.best_wave,
+            meta.total_runs,
+            bonus_str
+        );
+    }
+}
+
+fn update_info_text(
+    state: Res<State<crate::game::GameState>>,
+    meta: Res<MetaProgression>,
+    mut query: Query<&mut Text, With<InfoText>>,
+) {
+    use crate::resources::MetaUpgradeType;
+
+    for mut text in &mut query {
+        if *state.get() == crate::game::GameState::GameOver {
+            // Show upgrade options with costs
+            let upgrades = [
+                (MetaUpgradeType::StartingMetal, "1:Metal"),
+                (MetaUpgradeType::StartingEnergy, "2:Energy"),
+                (MetaUpgradeType::CoreHP, "3:Core"),
+                (MetaUpgradeType::StartingHarvesters, "4:Harv"),
+                (MetaUpgradeType::StartingDrones, "5:Drone"),
+                (MetaUpgradeType::UnitDamage, "6:Dmg"),
+                (MetaUpgradeType::UnitHP, "7:HP"),
+                (MetaUpgradeType::ResourceGain, "8:Res"),
+            ];
+
+            let upgrade_strs: Vec<String> = upgrades.iter().map(|(t, name)| {
+                let cost = meta.upgrades.upgrade_cost(*t);
+                let affordable = if meta.legacy_points >= cost { "" } else { "*" };
+                format!("{}({}{}) ", name, cost, affordable)
+            }).collect();
+
+            **text = format!("UPGRADES: {}  [R] Restart", upgrade_strs.join(""));
+        } else {
+            **text = "[H]Harv [S]Scout [D]Drone [W]War [C]Conv [G]Guard  [T]Skills".to_string();
         }
     }
 }
 
 fn handle_input(
     keyboard: Res<ButtonInput<KeyCode>>,
+    state: Res<State<crate::game::GameState>>,
     mut game_data: ResMut<GameData>,
     mut queue: ResMut<ReplicationQueue>,
+    mut meta: ResMut<MetaProgression>,
     skill_tree: Option<Res<SkillTree>>,
 ) {
     use crate::systems::ReplicationOrder;
+    use crate::resources::MetaUpgradeType;
+
+    // During Game Over, allow spending Legacy Points on upgrades
+    if *state.get() == crate::game::GameState::GameOver {
+        // Display upgrade options in the info text
+        let upgrade_keys = [
+            (KeyCode::Digit1, MetaUpgradeType::StartingMetal, "Metal"),
+            (KeyCode::Digit2, MetaUpgradeType::StartingEnergy, "Energy"),
+            (KeyCode::Digit3, MetaUpgradeType::CoreHP, "Core HP"),
+            (KeyCode::Digit4, MetaUpgradeType::StartingHarvesters, "Harvesters"),
+            (KeyCode::Digit5, MetaUpgradeType::StartingDrones, "Drones"),
+            (KeyCode::Digit6, MetaUpgradeType::UnitDamage, "Damage"),
+            (KeyCode::Digit7, MetaUpgradeType::UnitHP, "Unit HP"),
+            (KeyCode::Digit8, MetaUpgradeType::ResourceGain, "Resources"),
+        ];
+
+        for (key, upgrade_type, _name) in upgrade_keys {
+            if keyboard.just_pressed(key) {
+                let cost = meta.upgrades.upgrade_cost(upgrade_type);
+                if meta.legacy_points >= cost {
+                    meta.legacy_points -= cost;
+                    meta.upgrades.increment(upgrade_type);
+                }
+            }
+        }
+        return;  // Don't process unit building during game over
+    }
 
     // Get cost reduction modifier from skill tree
     let cost_modifier = skill_tree
@@ -151,6 +273,18 @@ fn handle_input(
         game_data.resources.metal -= harv_metal;
         game_data.resources.energy -= harv_energy;
         queue.queue.push(ReplicationOrder { unit_type: UnitType::Harvester, count: 1 });
+    }
+
+    // Scout: 8 metal, 5 energy (cheap, fast recon)
+    let scout_metal = apply_cost(8.0);
+    let scout_energy = apply_cost(5.0);
+    if keyboard.just_pressed(KeyCode::KeyS)
+        && game_data.resources.metal >= scout_metal
+        && game_data.resources.energy >= scout_energy
+    {
+        game_data.resources.metal -= scout_metal;
+        game_data.resources.energy -= scout_energy;
+        queue.queue.push(ReplicationOrder { unit_type: UnitType::Scout, count: 1 });
     }
 
     // Drone: 12 metal, 8 energy (reduced from 15/10)

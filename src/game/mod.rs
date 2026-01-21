@@ -5,7 +5,7 @@ mod state;
 pub use state::GameState;
 
 use crate::events::*;
-use crate::resources::{create_default_skill_tree, GameData};
+use crate::resources::{create_default_skill_tree, GameData, MetaProgression};
 use crate::systems::{self, ReplicationQueue};
 
 pub struct GamePlugin;
@@ -15,6 +15,7 @@ impl Plugin for GamePlugin {
         app.init_state::<GameState>()
             .init_resource::<GameData>()
             .init_resource::<ReplicationQueue>()
+            .init_resource::<MetaProgression>()
             .insert_resource(create_default_skill_tree())
             // Events
             .add_message::<LaunchWaveEvent>()
@@ -32,11 +33,17 @@ impl Plugin for GamePlugin {
     }
 }
 
-fn setup(mut commands: Commands, mut game_data: ResMut<GameData>) {
+fn setup(mut commands: Commands, mut game_data: ResMut<GameData>, meta: Res<MetaProgression>) {
     commands.spawn(Camera2d::default());
 
-    // Start with some initial units
+    // Apply meta progression bonuses to starting resources
+    game_data.resources.metal += meta.upgrades.starting_metal as f64 * 10.0;
+    game_data.resources.energy += meta.upgrades.starting_energy as f64 * 10.0;
+
+    // Start with initial units (plus meta bonuses)
     use crate::components::UnitType;
-    game_data.units.add(UnitType::Harvester, 5);
-    game_data.units.add(UnitType::Drone, 3);
+    let harvesters = 5 + meta.upgrades.starting_harvesters;
+    let drones = 3 + meta.upgrades.starting_drones;
+    game_data.units.add(UnitType::Harvester, harvesters);
+    game_data.units.add(UnitType::Drone, drones);
 }

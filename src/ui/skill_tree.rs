@@ -110,10 +110,11 @@ fn spawn_skill_tree_panel(commands: &mut Commands, skill_tree: &SkillTree) {
             // Skill tree grid container
             parent
                 .spawn(Node {
-                    width: Val::Px(800.0),
-                    height: Val::Px(400.0),
+                    width: Val::Percent(95.0),
+                    height: Val::Px(450.0),
                     flex_direction: FlexDirection::Row,
                     justify_content: JustifyContent::SpaceEvenly,
+                    flex_wrap: FlexWrap::Wrap,
                     ..default()
                 })
                 .with_children(|grid| {
@@ -125,6 +126,15 @@ fn spawn_skill_tree_panel(commands: &mut Commands, skill_tree: &SkillTree) {
 
                     // Swarm branch
                     spawn_branch(grid, skill_tree, SkillBranch::Swarm, "SWARM", Color::srgb(1.0, 0.5, 0.2));
+
+                    // Adaptation branch
+                    spawn_branch(grid, skill_tree, SkillBranch::Adaptation, "ADAPTATION", Color::srgb(0.8, 0.4, 0.8));
+
+                    // Stealth branch
+                    spawn_branch(grid, skill_tree, SkillBranch::Stealth, "STEALTH", Color::srgb(0.3, 0.3, 0.5));
+
+                    // Assimilation branch
+                    spawn_branch(grid, skill_tree, SkillBranch::Assimilation, "ASSIMILATION", Color::srgb(0.7, 0.2, 0.3));
                 });
 
             // Info panel at bottom
@@ -197,10 +207,10 @@ fn spawn_branch(
 
                 col.spawn((
                     Node {
-                        width: Val::Px(180.0),
-                        height: Val::Px(60.0),
-                        margin: UiRect::vertical(Val::Px(5.0)),
-                        padding: UiRect::all(Val::Px(8.0)),
+                        width: Val::Px(140.0),
+                        height: Val::Px(55.0),
+                        margin: UiRect::vertical(Val::Px(4.0)),
+                        padding: UiRect::all(Val::Px(5.0)),
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         flex_direction: FlexDirection::Column,
@@ -215,19 +225,19 @@ fn spawn_branch(
                 .with_children(|btn| {
                     btn.spawn((
                         Text::new(&skill.name),
-                        TextFont { font_size: 14.0, ..default() },
+                        TextFont { font_size: 12.0, ..default() },
                         TextColor(text_color),
                     ));
 
                     let status = if is_unlocked {
-                        "[UNLOCKED]".to_string()
+                        "[OK]".to_string()
                     } else {
-                        format!("Cost: {:.0} Data", skill.cost.data)
+                        format!("{:.0} D", skill.cost.data)
                     };
 
                     btn.spawn((
                         Text::new(status),
-                        TextFont { font_size: 11.0, ..default() },
+                        TextFont { font_size: 10.0, ..default() },
                         TextColor(Color::srgb(0.6, 0.6, 0.6)),
                     ));
                 });
@@ -339,13 +349,16 @@ fn handle_skill_selection(
         }
     }
 
-    // Quick unlock via number keys (1-5 for visible skills)
+    // Quick unlock via number keys (1-9 for visible skills)
     let skill_keys = [
         (KeyCode::Digit1, "eff_1"),
         (KeyCode::Digit2, "eff_2"),
         (KeyCode::Digit3, "rep_1"),
         (KeyCode::Digit4, "rep_2"),
         (KeyCode::Digit5, "swarm_1"),
+        (KeyCode::Digit6, "swarm_2"),
+        (KeyCode::Digit7, "adapt_1"),
+        (KeyCode::Digit8, "adapt_2"),
     ];
 
     for (key, skill_id) in skill_keys {

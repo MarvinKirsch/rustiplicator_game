@@ -95,6 +95,8 @@ pub enum ModifierType {
     MetalGain,
     EnergyGain,
     HarvestSpeed,
+    ResourceDropBonus,  // More resources from enemy kills
+    DataBonus,          // More data from wave completion
 
     // Replication modifiers
     ReplicationSpeed,
@@ -107,11 +109,13 @@ pub enum ModifierType {
     UnitSpeed,
     CritChance,
     CritDamage,
+    FirstStrikeBonus,   // Bonus damage on first hit
 
     // Special modifiers
     AssimilationChance,
     StealthDuration,
     SwarmBonus,
+    CoreRegeneration,   // Core heals between waves
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,6 +232,206 @@ pub fn create_default_skill_tree() -> SkillTree {
                 modifier_type: ModifierType::SwarmBonus,
                 operation: ModifierOp::Add,
                 value: 0.01,
+            }],
+        },
+    );
+
+    skills.insert(
+        "swarm_2".to_string(),
+        Skill {
+            id: "swarm_2".to_string(),
+            name: "Hive Resilience".to_string(),
+            description: "+15% unit health".to_string(),
+            branch: SkillBranch::Swarm,
+            tier: 2,
+            prerequisites: vec!["swarm_1".to_string()],
+            cost: SkillCost {
+                data: 35.0,
+                rare_elements: 5.0,
+            },
+            effects: vec![SkillEffect {
+                modifier_type: ModifierType::UnitHealth,
+                operation: ModifierOp::Multiply,
+                value: 1.15,
+            }],
+        },
+    );
+
+    // Adaptation Branch
+    skills.insert(
+        "adapt_1".to_string(),
+        Skill {
+            id: "adapt_1".to_string(),
+            name: "Reinforced Plating".to_string(),
+            description: "+10% unit health".to_string(),
+            branch: SkillBranch::Adaptation,
+            tier: 1,
+            prerequisites: vec![],
+            cost: SkillCost {
+                data: 12.0,
+                rare_elements: 0.0,
+            },
+            effects: vec![SkillEffect {
+                modifier_type: ModifierType::UnitHealth,
+                operation: ModifierOp::Multiply,
+                value: 1.10,
+            }],
+        },
+    );
+
+    skills.insert(
+        "adapt_2".to_string(),
+        Skill {
+            id: "adapt_2".to_string(),
+            name: "Combat Reflexes".to_string(),
+            description: "+10% unit speed".to_string(),
+            branch: SkillBranch::Adaptation,
+            tier: 2,
+            prerequisites: vec!["adapt_1".to_string()],
+            cost: SkillCost {
+                data: 28.0,
+                rare_elements: 5.0,
+            },
+            effects: vec![SkillEffect {
+                modifier_type: ModifierType::UnitSpeed,
+                operation: ModifierOp::Multiply,
+                value: 1.10,
+            }],
+        },
+    );
+
+    // Stealth Branch - First strike and evasion
+    skills.insert(
+        "stealth_1".to_string(),
+        Skill {
+            id: "stealth_1".to_string(),
+            name: "Ambush Tactics".to_string(),
+            description: "+15% unit damage".to_string(),
+            branch: SkillBranch::Stealth,
+            tier: 1,
+            prerequisites: vec![],
+            cost: SkillCost {
+                data: 15.0,
+                rare_elements: 0.0,
+            },
+            effects: vec![SkillEffect {
+                modifier_type: ModifierType::UnitDamage,
+                operation: ModifierOp::Multiply,
+                value: 1.15,
+            }],
+        },
+    );
+
+    skills.insert(
+        "stealth_2".to_string(),
+        Skill {
+            id: "stealth_2".to_string(),
+            name: "Predator Instincts".to_string(),
+            description: "+20% damage, +5% speed".to_string(),
+            branch: SkillBranch::Stealth,
+            tier: 2,
+            prerequisites: vec!["stealth_1".to_string()],
+            cost: SkillCost {
+                data: 40.0,
+                rare_elements: 10.0,
+            },
+            effects: vec![
+                SkillEffect {
+                    modifier_type: ModifierType::UnitDamage,
+                    operation: ModifierOp::Multiply,
+                    value: 1.20,
+                },
+                SkillEffect {
+                    modifier_type: ModifierType::UnitSpeed,
+                    operation: ModifierOp::Multiply,
+                    value: 1.05,
+                },
+            ],
+        },
+    );
+
+    // Assimilation Branch - Resource extraction and tech theft
+    skills.insert(
+        "assim_1".to_string(),
+        Skill {
+            id: "assim_1".to_string(),
+            name: "Resource Extraction".to_string(),
+            description: "+20% resource drops".to_string(),
+            branch: SkillBranch::Assimilation,
+            tier: 1,
+            prerequisites: vec![],
+            cost: SkillCost {
+                data: 12.0,
+                rare_elements: 0.0,
+            },
+            effects: vec![SkillEffect {
+                modifier_type: ModifierType::ResourceDropBonus,
+                operation: ModifierOp::Multiply,
+                value: 1.20,
+            }],
+        },
+    );
+
+    skills.insert(
+        "assim_2".to_string(),
+        Skill {
+            id: "assim_2".to_string(),
+            name: "Tech Salvage".to_string(),
+            description: "+30% data from waves".to_string(),
+            branch: SkillBranch::Assimilation,
+            tier: 2,
+            prerequisites: vec!["assim_1".to_string()],
+            cost: SkillCost {
+                data: 30.0,
+                rare_elements: 5.0,
+            },
+            effects: vec![SkillEffect {
+                modifier_type: ModifierType::DataBonus,
+                operation: ModifierOp::Multiply,
+                value: 1.30,
+            }],
+        },
+    );
+
+    // Third tier skills for deeper progression
+    skills.insert(
+        "eff_3".to_string(),
+        Skill {
+            id: "eff_3".to_string(),
+            name: "Core Regeneration".to_string(),
+            description: "Core heals 5 HP per wave".to_string(),
+            branch: SkillBranch::Efficiency,
+            tier: 3,
+            prerequisites: vec!["eff_2".to_string()],
+            cost: SkillCost {
+                data: 50.0,
+                rare_elements: 15.0,
+            },
+            effects: vec![SkillEffect {
+                modifier_type: ModifierType::CoreRegeneration,
+                operation: ModifierOp::Add,
+                value: 5.0,
+            }],
+        },
+    );
+
+    skills.insert(
+        "rep_3".to_string(),
+        Skill {
+            id: "rep_3".to_string(),
+            name: "Mass Production".to_string(),
+            description: "Produce 3 units at once".to_string(),
+            branch: SkillBranch::Replication,
+            tier: 3,
+            prerequisites: vec!["rep_2".to_string()],
+            cost: SkillCost {
+                data: 60.0,
+                rare_elements: 20.0,
+            },
+            effects: vec![SkillEffect {
+                modifier_type: ModifierType::BatchSize,
+                operation: ModifierOp::Add,
+                value: 1.0,  // +1 more (total 3 with rep_2)
             }],
         },
     );
